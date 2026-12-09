@@ -22,7 +22,7 @@ from pathlib import Path
 
 MARK = "@@HECHMS_BMI "
 SESSION = Path(__file__).with_name("jython") / "session.py"
-DEFAULT_IMAGE = "rockylinux:8"
+DEFAULT_IMAGE = "ubuntu:22.04"  # HEC-HMS 4.14's Linux libraries need glibc 2.29 or later
 
 
 class EngineError(RuntimeError):
