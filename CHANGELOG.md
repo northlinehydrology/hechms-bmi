@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-10)
 
-First version, exploratory (phase 1): no BMI class yet.
+First version.
 
+- `HecHmsBmi`: HEC-HMS under BMI 2.0, each update one compute of HEC's unchanged program over a window, started from
+  the state HEC-HMS saved at the end of the window before; every value in SI.
+- The wrapper exposes the project as built: it adds no elements and changes no methods (`docs/bmi.md`).
+- Inputs: rain on each precipitation gage the met model's subbasins read, and the flow on each flow gage that sources
+  and specified diversions read, held constant over each update until set again (NaN for the gage's own series);
+  soil moisture accounting's stores (soil, two groundwater layers, canopy, surface), written into the saved state.
+- Outputs: what the run writes, found by computing its first two steps at `initialize`: each element's flow and
+  outflow volume; each subbasin's baseflow and direct runoff, stores, and rain, losses, infiltration, ET,
+  percolation and aquifer recharge over the update; reservoir elevation and storage; diversion flows.
+- Refuses runs a window would get wrong (storm methods and total-storm gages that spread a storm over the period
+  computed), and stops on any `ERROR` in HEC-HMS's log or a window that saved no state.
+- `scripts/bmi_check.py`: a run stepped through the BMI against one unbroken run, every output after every update.
 - `Engine`: one long-lived, headless HEC-HMS session (HEC's macOS build natively; HEC's Linux build natively or in an
   x86-64 container), running a Jython script inside HEC-HMS's JVM that opens, computes and closes projects and reads
   and writes DSS records with HEC's Java DSS library, written in double precision.
