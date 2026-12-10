@@ -90,16 +90,17 @@ def check(case: str) -> dict:
 
     worst: dict[str, dict] = {}
     t0 = hec_minutes(m.start_datetime)
-    # the snowpack's balance over each update, where the run has snow: the change in its water equivalent against
-    # what came in from the canopy less what left for the ground
+    # the snowpack's balance over each update, where the run has snow: the change in the water it holds (HEC-HMS's
+    # SWE, its frozen water, and its liquid water) against what came in from the canopy less what left for the ground
     pack = all(n in m.get_output_var_names() for n in (
-        "snowpack__liquid-equivalent_depth", "canopy_water__throughfall_depth", "land_surface_water__rain_and_snowmelt_depth"))
+        "snowpack__liquid-equivalent_depth", "snowpack_liquid_water__depth", "canopy_water__throughfall_depth",
+        "land_surface_water__rain_and_snowmelt_depth"))
     swe0, balance = None, {"max_abs_m": 0.0, "at": None, "updates": 0}
     t = time.time()
     while m.get_current_time() < m.get_end_time():
         m.update()
         if pack:
-            swe = m.get_value_ptr("snowpack__liquid-equivalent_depth").copy()
+            swe = m.get_value_ptr("snowpack__liquid-equivalent_depth") + m.get_value_ptr("snowpack_liquid_water__depth")
             if swe0 is not None:
                 r = (swe - swe0) - (m.get_value_ptr("canopy_water__throughfall_depth_last_update")
                                     - m.get_value_ptr("land_surface_water__rain_and_snowmelt_depth_last_update"))
@@ -145,7 +146,7 @@ def check(case: str) -> dict:
           f"initialize {rep['init_seconds']} s)")
     if pack:
         print(f"  snowpack balance over {balance['updates']} updates: worst {balance['max_abs_m']:.3g} m "
-              f"(change in SWE against throughfall less rain and snowmelt) at {balance['at']}")
+              f"(change in SWE and liquid water against throughfall less rain and snowmelt) at {balance['at']}")
     for k, w in sorted(worst.items()):
         print(f"  {k:70s} {w['identical']:5d}/{w['n']:<5d} identical  max {w['max_abs']:.3g}  rel {w['relative']:.2g}")
     return rep
