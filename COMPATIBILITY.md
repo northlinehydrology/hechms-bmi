@@ -1,0 +1,21 @@
+# HEC-HMS versions
+
+hechms-bmi runs HEC's own HEC-HMS, unchanged, through its scripting interface. It relies on the file formats and
+behavior in `docs/hechms-notes.md`: the run file's state keywords, what a saved state holds, where each input is read
+and where results are written. HEC-HMS is closed source, so these are found by experiment for each version. A version
+is supported only when that has been done and the suite passes on it.
+
+| HEC-HMS | Build | Status | Tested on |
+|---|---|---|---|
+| 4.14 (Sep 2026) | macOS (x86-64, under Rosetta) | **In development** | macOS 14 arm64; HEC's Tifton, Castro, Tenk and River Bend samples |
+| 4.14 | Linux x86-64 | **In development** | in Docker (`ubuntu:22.04`, `linux/amd64`, Rosetta) on macOS 14 arm64: a Tifton window bit-identical to the macOS build, results and state |
+| 4.13 and earlier | | Not tested | — |
+
+## Platforms
+
+- **macOS:** HEC's macOS build, natively (Rosetta on Apple silicon).
+- **Linux x86-64:** HEC's Linux build, natively (`runner = "native"`); not yet tested.
+- **Elsewhere (Linux on ARM, or a Mac without the macOS build):** HEC's Linux build in an x86-64 container through
+  Docker (`runner = "docker"`, image `ubuntu:22.04`). HEC-HMS 4.14's Linux libraries need glibc 2.29 or later, so
+  `rockylinux:8` (2.28, hecras-bmi's image) fails to load its DSS library.
+- **Windows:** HEC's Windows build is not supported yet (its install layout differs).

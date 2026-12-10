@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use hechms-bmi in your work, please cite it as below."
+title: "hechms-bmi: HEC-HMS through the Basic Model Interface, stepped through HEC-HMS's own saved states"
+type: software
+authors:
+  - family-names: Sommerlot
+    given-names: Andrew
+    affiliation: Northline Hydrology
+version: 0.1.0.dev0
+license: BSD-3-Clause
+repository-code: "https://github.com/northlinehydrology/hechms-bmi"
+keywords:
+  - HEC-HMS
+  - hydrology
+  - rainfall-runoff
+  - Basic Model Interface
+  - model coupling

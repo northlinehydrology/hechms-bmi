@@ -1,0 +1,117 @@
+# hechms-bmi
+
+A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HEC-HMS, HEC's hydrologic model, under
+way. It steps HEC's own program one window at a time (a day, for a coupled basin model) through HEC-HMS's own
+saved states, so a driver can run HEC-HMS beside other models.
+
+**hechms-bmi is not affiliated with or endorsed by the U.S. Army Corps of Engineers or its Hydrologic Engineering
+Center (HEC).** It is named for HEC-HMS so that people looking for that model can find it, and it will be renamed
+if HEC asks. It contains no HEC software: you install HEC-HMS yourself, under HEC's terms. It uses HEC-HMS only
+through HEC's published scripting interface and the project files HEC-HMS reads and writes; it does not decompile
+or modify HEC-HMS.
+
+**Status:** exploratory (phase 1). The engine (a headless HEC-HMS session), the project-file editing and the
+restart tests are here; the BMI class is not written yet (`docs/bmi-proposal.md`). Tested on HEC-HMS 4.14's macOS
+build on Apple silicon (COMPATIBILITY.md).
+
+## Why
+
+HEC-HMS is the rainfall-runoff model U.S. agencies and consultants use for watersheds: losses, transforms, baseflow,
+channel routing, reservoirs and diversions. A coupled basin model needs it to take inputs each day (rain, an
+inflow, a withdrawal) and hand back each element's flow and each subbasin's water stores. HEC-HMS has no library to
+call: a simulation run goes from its start to its end. So this wrapper runs it in windows, each starting from the
+state HEC-HMS saved at the end of the one before.
+
+## What the tests found
+
+Restarts through HEC-HMS's saved states match an unbroken run exactly or to the last bit of a double
+(`docs/restart-tests.md`):
+
+| HEC sample | Elements and methods | Windows | Daily (or hourly) chain against one run |
+|---|---|---|---|
+| Tifton | soil moisture accounting, Clark, linear-reservoir baseflow | 180 daily, Jan-Jun 1970 | **every flow, store and flux identical** (121,000 hourly values in 28 series); final state identical |
+| Tenk | gridded rain (HRAP), ModClark, initial and constant loss, recession baseflow, Modified Puls, Lag; 4 subbasins, 5 reaches | 5 daily | flows within 2e-12 cfs (1e-15 relative); 94% bit-identical |
+| Castro | Snyder, initial and constant loss, recession baseflow, Muskingum, Modified Puls; 4 subbasins, 2 reaches | 7 hourly, through a flood | flows within 1e-16 cfs; 97% bit-identical |
+| River Bend | reservoir with a pump, deficit and constant loss, SCS unit hydrograph, Muskingum | 365 daily, 1951 | subbasins, reach and pump identical; reservoir outflow within 1e-11 cfs, elevation within 3e-13 ft; final state identical |
+
+The only differences are single-bit ones in a few routing, recession-baseflow and reservoir states that HEC-HMS
+recomputes when it starts from a state, and they don't grow. One HEC-HMS defect turned up: a state saved with a
+reservoir pump that hasn't switched can't be read back; the wrapper drops the offending line, and the year's chain
+then matches (`docs/upstream-drafts.md`). Every input a coupling would set was found and checked by experiment
+(`docs/hechms-notes.md`): precipitation gages, gage-driven sources and specified-flow diversions read from a DSS
+file the wrapper writes before each window, and subbasin states (soil, groundwater, canopy) set by editing the
+saved state file. A window that runs out of gage data or uses a storm method that scales to the run's length is not
+safe; the notes say which.
+
+## How it works
+
+1. **One HEC-HMS session.** HEC-HMS is Java with a Jython scripting interface (`hms.Hms -s script.py`). Its JVM
+   takes about 10 s to start under Rosetta, far longer than a day's compute, so the wrapper starts it once and keeps
+   it: `jython/session.py` takes commands on stdin: open a project, compute a run, close it; read and write DSS
+   records with HEC's Java DSS library (`engine.py`).
+2. **Each window.** The wrapper sets the control's start and end, the run's start state (the one saved by the last
+   window) and save state (at this window's end), and a DSS file of its own (`project.py`). Inputs set through the
+   BMI are written as DSS series that HEC-HMS's gages read.
+3. **Read.** Each element's results at the window's end, and over the window, come from the DSS file HEC-HMS wrote;
+   precipitation and evapotranspiration from the met model's own DSS file. States are in HEC-HMS's saved state file
+   (plain text, every value a full double).
+
+## Running HEC-HMS headless
+
+HEC ships HEC-HMS 4.14 for Windows, macOS and Linux, each with its own Java runtime
+([HEC's downloads](https://github.com/HydrologicEngineeringCenter/hec-downloads/releases)). Three ways were open on a
+Mac with Apple silicon; the first is used:
+
+- **HEC's macOS build, natively.** Its Java runtime and native libraries are x86-64, so macOS runs them through
+  Rosetta, with no container. It runs headless with `-Djava.awt.headless=true` and no display. Simplest: nothing
+  but HEC-HMS itself.
+- **HEC's Linux build in an x86-64 container** (as hecras-bmi runs HEC-RAS), `runner="docker"`. Works in
+  `ubuntu:22.04` (HEC-HMS 4.14's libraries need glibc 2.29, newer than `rockylinux:8`'s), and a Tifton window gave
+  results and a state bit-identical to the macOS build's. Its launcher `hec-hms.sh` insists on a display or Xvfb;
+  the wrapper calls Java directly instead. The container's start adds about 10 s, once per session.
+- **HEC's Linux build natively** on Linux x86-64, the same way. Not yet tested.
+
+```python
+from hechms_bmi.engine import Engine
+from hechms_bmi.project import Project
+
+with Engine("/Applications/HEC-HMS-4.14.app") as hms:    # or the Linux folder holding hms.jar
+    prj = Project.find("tifton")
+    prj.set_window("1970 simulation", start, end)
+    prj.set_states("1970 simulation", start_state="w0", save_state="w1", save_at=end, dss_file="w1.dss")
+    hms.compute(prj.hms, "1970 simulation")
+    flow = hms.read(prj.folder / "w1.dss", ["//Station I/FLOW//1Hour/RUN:1970 simulation/"])
+```
+
+## Requirements
+
+- Python 3.11 or later.
+- **HEC-HMS 4.14**, installed under HEC's terms: the macOS app, or the Linux build. Docker for the Linux build
+  elsewhere.
+
+## Tests
+
+```bash
+uv sync
+uv run pytest                     # project files; HEC-HMS tests where HEC-HMS and its samples are present
+uv run python scripts/restart_test.py tifton castro tenk river_bend
+uv run python scripts/read_source.py
+uv run python scripts/probe_keywords.py
+```
+
+Tests that run HEC-HMS need it (`HECHMS_HOME`, default `work/hms/HEC-HMS-4.14.app`) and HEC's sample projects,
+unpacked from the `samples.zip` that ships with HEC-HMS (`HECHMS_SAMPLES`, default `work/samples/samples`); without
+them they are skipped. Neither is in this repository.
+
+## Layout
+
+- `src/hechms_bmi/`: `engine.py` (the HEC-HMS session), `jython/session.py` (the script that runs inside HEC-HMS),
+  `project.py` (HEC-HMS's text files: control, run, states).
+- `scripts/`: the restart tests (`restart_test.py`), where each input is read (`read_source.py`), and which
+  spellings HEC-HMS takes in its files (`probe_keywords.py`).
+- `docs/`: HEC-HMS notes, restart tests, the proposed BMI (`bmi-proposal.md`), and defects drafted for HEC
+  (`upstream-drafts.md`, not sent).
+
+## License
+
+BSD 3-Clause (LICENSE). HEC-HMS itself is HEC's, under HEC's terms.
