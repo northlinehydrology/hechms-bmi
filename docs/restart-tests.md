@@ -58,7 +58,7 @@ in all four; that is the stitching's own addition. Tifton's precipitation and re
 - **A state HEC-HMS can't read back.** River Bend's second window aborted (`WARNING 15303`, no other message):
   HEC-HMS had saved the reservoir pump's last switch time as `null`. Dropping that line lets the window run
   (`Project.repair_state`). The line was dropped from 129 of the 364 states, and the chain still matched the
-  unbroken run, pump flow included, so nothing depended on it. Drafted for HEC in `docs/upstream-drafts.md`.
+  unbroken run, pump flow included, so nothing depended on it.
 
 ## Open questions
 
