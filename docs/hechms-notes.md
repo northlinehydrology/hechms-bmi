@@ -87,8 +87,60 @@ Each tested by changing one input in one place and running (`scripts/read_source
   the first and 200 in the second.
 - **Writing DSS.** HEC's Java DSS library stores a series in single precision unless told otherwise; the session
   stores doubles (`setStoreAsDoubles`), so what is read back is what HEC-HMS takes (`tests/test_engine.py`).
-- **Not tested yet:** gridded precipitation written per window (Tenk reads HRAP grids from `hrap.dss`), temperature
-  and other met gages (snow), evapotranspiration inputs, reservoir specified releases, observed flow at junctions.
+- **Air temperature and ET gages** are read the same way, at each compute, from the series a gage points at
+  ("Snow, temperature and ET" below).
+- **Not tested yet:** gridded precipitation written per window (Tenk reads HRAP grids from `hrap.dss`), gridded
+  temperature, other met gages (wind, radiation, dew point, pressure), reservoir specified releases, observed flow at
+  junctions.
+
+## Snow, temperature and ET (Dec 10, 2026)
+
+None of HEC's samples has snow, so these were found on copies of Tifton: candidate spellings written into its basin
+and met files, and what HEC-HMS kept, saved back (`SaveBasinModelAs` for the basin model; a compute rewrites the met
+model in its own layout and drops what it doesn't know) or said in its log. `scripts/snow_sample.py` builds the
+project the tests use from them.
+
+- **Snow is in the basin model, on the subbasin.** Temperature-index snowmelt is a block in the subbasin:
+  `Begin Snow: Temperature Index` ... `End Snow:` (`Gridded Temperature Index` for gridded subbasins;
+  `TEMPERATURE_INDEX` and `Snow: Temperature Index` were dropped). The met model's own `Snowmelt Method` stays
+  `None`. HEC-HMS kept every key the Truckee River model (HEC-HMS 4.13, gridded) uses: `Base Temperature`,
+  `Snow vs Rain Temperature`, `Dry Melt Rain Rate Limit`, `Cold Content ATI Snow Rate Limit`,
+  `Cold Content ATI Decay Factor`, `Melt Rate ATI Decay Factor`, `Tree Line Elevation`, `Interception Capacity`,
+  `Liquid Water Holding Capacity`, `Ground Melt Method: Fixed Value`, `Ground Melt Rate`,
+  `Dry Melt Rate Method` (`ATI Function` with a table, or `Fixed Value` with `Dry Melt Rate`),
+  `Wet Melt Method: Fixed Value`, `Rain Melt Rate`, and `Lapse Rate`.
+- **Elevation bands.** A subbasin without bands is refused (`ERROR 21401: No elevation bands are set`,
+  `ERROR 21414: Band area does not equal 100%`). A band is `Elevation Band: <name>` ... `End Elevation Band:`,
+  holding `Band Elevation`, `Percent of Subbasin`, and its starting pack: `Snow Water Equivalent`,
+  `Initial Cold Content`, `Liquid Water Content`, `Cold Content ATI`, `Melt Rate ATI` (and
+  `Cumulative Interception`). A starting cold content with a cold content ATI of 28 F gave
+  `ERROR 21059: Invalid cold content`; the sample starts both bands at zero cold content.
+- **Air temperature from a gage.** The met model's `Air Temperature Method: Gage` (`Specified Thermograph`,
+  `Thermograph`, `Specified Average` and others were dropped to `None`), with an empty
+  `Air Temperature Method Parameters: Gage` block, and in each subbasin
+  `Begin Air Temperature: Gage` / `Lapse Rate Method: None` / `End Lapse Rate Method:` /
+  `Temperature Gage Name: <gage>` / `End Air Temperature:`. The gage is `Gage Type: Temperature`; HEC-HMS refuses
+  any other type (`ERROR 24301: Temperature gage ... does not exist`). `Gage:` inside the block is read as the
+  subbasin's precipitation gage (a temperature gage there aborts the run with a `NullPointerException` and
+  `ERROR 20601`). A series in `DEG F`, `INST-VAL`, hourly, was read in an English project.
+- **ET.** `Evapotranspiration Method: Hamon`, with `Begin ET: Hamon` / `Hamon Coefficient: 0.0065` / `End ET:` in each
+  subbasin, computes ET from the air temperature method; it needs the subbasin's `Latitude Degrees` and
+  `Longitude Degrees` in the basin model (`ERROR 23755`, `23757` without them). An ET gage is
+  `Evapotranspiration Method: Specified ET` (case doesn't matter; `Specified Evapotranspiration`, the manual's name,
+  is dropped to `No Evapotranspiration`), with `Begin ET: Specified ET` / `ET Gage: <gage>` / `End ET:` in each
+  subbasin and `Gage Type: Evapotranspiration`. A series of 0.004 in an hour (`IN`, `PER-CUM`) gave exactly 0.004 in
+  of potential ET each hour.
+- **With snow, a subbasin is computed band by band.** Results are written for each band (element
+  `<subbasin>-Band 1`, ...) and for the subbasin, area-weighted. The subbasin writes `SWE`, `LIQUID WATER`,
+  `COLD CONTENT` (in, negative), `ATI-COLD`, `ATI-MELT` (DEGF-DAY), `SNOW COVERED AREA PERCENT`,
+  `TEMPERATURE-AIR` (`PER-AVER`), and `PRECIP-LWASS`: the liquid water reaching the ground, rain on bare ground and
+  what drains from the pack. There is no separate melt series. Over Tifton's six months, `EXCESS-CANOPY` (what leaves
+  the canopy) less `PRECIP-LWASS` equalled the change in the subbasin's `SWE` (0.4 in, band 2's starting pack).
+- **What a state holds with snow.** Each band is a section of the subbasin's state (`Elevation Band: Band 1` ...
+  `End Band: Band 1`) with its own canopy, surface and soil moisture accounting stores, and its pack:
+  `Snow Pack: Temperature Index` with `Interception`, `Cold Content`, `Cold Content ATI`, `Liquid Water`,
+  `Melt Rate ATI` and `SWE` (mm), closed by `End Snow Pack;` (HEC-HMS's semicolon). The transform's queue and the
+  baseflow stay at the subbasin. Setting a soil moisture store with bands means setting it in every band.
 
 ## Results
 
