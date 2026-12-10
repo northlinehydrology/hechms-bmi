@@ -1,0 +1,694 @@
+"""HEC-HMS as a BMI 2.0 model, in SI units, stepped through HEC-HMS's own saved states.
+
+HEC-HMS has no library to step: it computes a simulation run from its start to its end. So each
+``update_until(t)`` is one compute of HEC's unchanged program over the window [now, t], started from the state
+HEC-HMS saved at the end of the window before and saving one at t (docs/restart-tests.md: windowed runs match an
+unbroken one).
+
+The wrapper exposes the project as it is built. Its inputs are the time series the run already reads: the
+precipitation gages its met model uses, and the flow gages its sources and diversions use. It adds no elements and
+changes no methods. In its working copy it changes only what stepping needs: the run's window, its saved states,
+the DSS file results go to, and, once an input is set, where that gage's series is read from.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+import shutil
+import tomllib
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+from bmipy import Bmi
+
+from .engine import DEFAULT_IMAGE, Engine
+from .project import (Project, blocks, dss_interval, dss_time, edit_file, find_block, get_prop,
+                      hec_minutes)
+
+LAST_UPDATE = "_last_update"
+INPUT_RAIN = "atmosphere_water__precipitation_leq-volume_flux"
+INPUT_FLOW = "boundary_water__volume_flow_rate"
+ELEMENTS = ("Subbasin", "Reach", "Junction", "Reservoir", "Source", "Sink", "Diversion")
+MARKER = ".hechms-bmi"
+RUN_DSS = "bmi_window.dss"
+INPUT_DSS = "bmi_inputs.dss"
+
+# HEC-HMS result parameter -> (variable, grid, how): "end" the value at the window's end, "sum" the window's total
+# (a running total and a _last_update total), "volume" HEC-HMS's cumulative volume, which restarts at 0 each window
+_RESULTS = {
+    "FLOW": ("element_water__volume_flow_rate", "elements", "end"),
+    "FLOW-CUMULATIVE": ("element_water__flow_volume", "elements", "volume"),
+    "FLOW-BASE": ("subbasin_water__baseflow_volume_flow_rate", "subbasins", "end"),
+    "FLOW-DIRECT": ("subbasin_water__direct_runoff_volume_flow_rate", "subbasins", "end"),
+    "STORAGE-CANOPY": ("canopy_water__depth", "subbasins", "end"),
+    "STORAGE-SURFACE": ("land_surface_depression_water__depth", "subbasins", "end"),
+    "STORAGE-SOIL": ("soil_water__depth", "subbasins", "end"),
+    "STORAGE-GW-1": ("groundwater_layer_1_water__depth", "subbasins", "end"),
+    "STORAGE-GW-2": ("groundwater_layer_2_water__depth", "subbasins", "end"),
+    "MOISTURE DEFICIT": ("soil_water__moisture_deficit_depth", "subbasins", "end"),
+    "PRECIP-INC": ("atmosphere_water__precipitation_depth", "subbasins", "sum"),
+    "PRECIP-EXCESS": ("land_surface_water__runoff_depth", "subbasins", "sum"),
+    "PRECIP-LOSS": ("land_surface_water__loss_depth", "subbasins", "sum"),
+    "INFILTRATION": ("soil_surface_water__infiltration_depth", "subbasins", "sum"),
+    "ET-POTENTIAL": ("land_surface_water__potential_evapotranspiration_depth", "subbasins", "sum"),
+    "ET-CANOPY": ("canopy_water__evaporation_depth", "subbasins", "sum"),
+    "ET-SURFACE": ("land_surface_depression_water__evaporation_depth", "subbasins", "sum"),
+    "ET-SOIL": ("soil_water__evapotranspiration_depth", "subbasins", "sum"),
+    "PERC-SOIL": ("soil_water__percolation_depth", "subbasins", "sum"),
+    "AQUIFER RECHARGE": ("aquifer_water__recharge_depth", "subbasins", "sum"),
+    "ELEVATION": ("reservoir_water_surface__elevation", "reservoirs", "end"),
+    "STORAGE": ("reservoir_water__volume", "reservoirs", "end"),
+    "FLOW-DIVERSION": ("diversion_water__volume_flow_rate", "diversions", "end"),
+}
+# states that can be set: variable -> (state file key, which occurrence in the subbasin's block)
+_STATES = {
+    "canopy_water__depth": ("Canopy Storage", 0),
+    "land_surface_depression_water__depth": ("Surface Storage", 0),
+    "soil_water__depth": ("Soil Storage", 0),
+    "groundwater_layer_1_water__depth": ("Groundwater Storage", 0),
+    "groundwater_layer_2_water__depth": ("Groundwater Storage", 1),
+}
+# HEC-DSS units -> SI
+_SI = {"IN": 0.0254, "MM": 0.001, "CM": 0.01, "FT": 0.3048, "M": 1.0,
+       "CFS": 0.028316846592, "CMS": 1.0, "M3/S": 1.0,
+       "AC-FT": 1233.48183754752, "1000 M3": 1000.0, "THOU M3": 1000.0, "M3": 1.0}
+_STORM = re.compile(r"storm", re.I)
+
+
+def _si(units: str) -> float:
+    try:
+        return _SI[units.strip().upper()]
+    except KeyError:
+        raise ValueError(f"HEC-DSS units {units!r} are not known to hechms-bmi") from None
+
+
+def _lines(path: Path) -> list[str]:
+    return path.read_text(errors="replace").splitlines()
+
+
+def _condensed(path: str) -> str:
+    parts = path.split("/")
+    parts[4] = ""
+    return "/".join(parts)
+
+
+@dataclass
+class _Grid:
+    ids: list[str]
+    x: np.ndarray
+    y: np.ndarray
+
+
+@dataclass
+class _Var:
+    grid: int
+    units: str
+    value: np.ndarray  # held in place: get_value_ptr hands it out
+
+
+@dataclass
+class _Series:
+    dss: str       # "run" or "met"
+    path: str      # condensed pathname
+    param: str
+    element: str
+    factor: float  # to SI
+
+
+@dataclass
+class _Gage:
+    name: str
+    kind: str       # "precipitation" or "flow"
+    original: dict  # the gage's own Data Source Type, Filename and Pathname
+    readers: list[str]
+    now: dict | None = None  # what the working copy's gage file says now (None: its own)
+
+
+class HecHmsBmi(Bmi):
+    """HEC-HMS under BMI 2.0.
+
+    ``initialize`` takes a TOML file::
+
+        project = "tifton/tifton.hms"          # the project (.hms or its folder), relative to this file
+        run = "1970 simulation"                # the simulation run: its basin, met model and control
+        hms = "/Applications/HEC-HMS-4.14.app" # HEC-HMS's install; default $HECHMS_HOME
+        runner = "auto"                        # native, docker or auto
+        run_dir = "runs/a"                     # the working copy; default runs/<run> beside this file
+        time_step = 86400                      # seconds per update(): a whole number of the control's time steps
+        heap = "2g"                            # the JVM's memory cap
+        keep_results = false                   # keep each window's results DSS in run_dir/results
+
+    Time is in seconds since the control's start. Values are in SI (m, m3, m s-1, m3 s-1), at the end of the last
+    update; depths and volumes ending in ``_last_update`` are HEC-HMS's totals over it, and the same names without
+    the suffix are running totals. Before the first update, values are NaN and totals 0. The variables are the
+    ones this run writes: ``initialize`` computes the run's first time step once to see which.
+    """
+
+    _name = "HEC-HMS (hechms-bmi)"
+
+    def __init__(self):
+        self._open = False
+        self._vars: dict[str, _Var] = {}
+        self._grids: list[_Grid] = []
+        self._grid_index: dict[str, int] = {}
+
+    # ------------------------------------------------------------------ setup
+    def initialize(self, config_file: str | None = None) -> None:
+        if config_file is None:
+            raise ValueError("initialize needs a TOML config naming the project and run")
+        cfg_path = Path(config_file).resolve()
+        cfg = tomllib.loads(cfg_path.read_text())
+        base = cfg_path.parent
+        src = Project.find(base / cfg["project"])
+        self.run = cfg["run"]
+        src.run(self.run)  # the run exists
+        hms = cfg.get("hms") or os.environ.get("HECHMS_HOME")
+        if not hms:
+            raise ValueError("no HEC-HMS: set hms in the TOML or HECHMS_HOME")
+        hms = Path(hms).expanduser()
+        if not hms.is_absolute():
+            hms = base / hms
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", self.run)
+        self.run_dir = (base / cfg.get("run_dir", f"runs/{safe}")).resolve()
+        self._keep_results = bool(cfg.get("keep_results", False))
+
+        # the working copy: the project folder, without the run folder if it lies inside it
+        if self.run_dir.exists():
+            if not (self.run_dir / MARKER).exists() and any(self.run_dir.iterdir()):
+                raise FileExistsError(f"{self.run_dir} exists and isn't a hechms-bmi run folder; give another run_dir")
+            shutil.rmtree(self.run_dir)
+        skip = self.run_dir
+
+        def ignore(folder, names):
+            return [n for n in names if (Path(folder) / n).resolve() == skip]
+
+        shutil.copytree(src.folder, self.run_dir, ignore=ignore)
+        (self.run_dir / MARKER).write_text("a hechms-bmi working copy; removed and remade by initialize\n")
+        self.project = Project(self.run_dir / src.hms.name)
+        prj = self.project
+
+        self.start_datetime, end, self._interval = prj.window(self.run)
+        self._end = (end - self.start_datetime).total_seconds()
+        self._step = float(cfg.get("time_step", 86400.0))
+        if self._step < 2 * self._interval * 60 or self._step % (self._interval * 60):
+            raise ValueError(f"time_step {self._step} s isn't a whole number, at least two, of the control's "
+                             f"{self._interval} minute steps")
+        run = prj.run(self.run)
+        self._first_state = run.get("Start State Name") or None
+        self._log = prj.folder / run.get("Log File", f"{self.run}.log")
+        self._met = prj.met_file(self.run)
+        self._met_dss = self._met.with_suffix(".dss")
+        self._check_met()
+        self._read_basin()
+        self._read_gages()
+
+        self.engine = Engine(hms, cfg.get("runner", "auto"), cfg.get("image", DEFAULT_IMAGE),
+                             mounts=[self.run_dir], heap=cfg.get("heap", "2g"))
+        self._series = self._probe()
+        self._t = 0.0
+        self._k = 0
+        self._state: str | None = None
+        self._pending: dict[tuple[str, int], float] = {}
+        self.windows: list[dict] = []
+        self._define()
+        self._open = True
+
+    def _check_met(self) -> None:
+        """Refuse met models a window can't take: storms spread over whatever period is computed."""
+        lines = _lines(self._met)
+        top = find_block(lines, "Meteorology")
+        method = get_prop(lines, top, "Precipitation Method") or ""
+        if _STORM.search(method):
+            raise ValueError(f"the met model's precipitation method, {method!r}, spreads a storm over the period "
+                             "computed, so a window would take the whole storm: it can't be stepped")
+        storm = {b.name for b in blocks(lines)
+                 if b.kind == "Gage" and (get_prop(lines, b, "Type") or "").lower() == "total storm"}
+        for b in blocks(lines):
+            if b.kind != "Subbasin":
+                continue
+            for ln in lines[b.start + 1: b.end]:
+                g = ln.split(":", 1)[1].strip() if ln.strip().startswith("Gage:") else None
+                if g in storm:
+                    raise ValueError(f"subbasin {b.name!r} reads the total-storm gage {g!r}, which HEC-HMS spreads "
+                                     "over the period computed, so a window would take the whole storm: the run "
+                                     "can't be stepped")
+        self._met_units = (get_prop(lines, top, "Unit System") or "English").lower()
+
+    def _read_basin(self) -> None:
+        lines = _lines(self.project.basin_file(self.run))
+        self._elements: list[tuple[str, str, float, float]] = []  # kind, name, x, y
+        self._flow_readers: dict[str, list[str]] = {}
+        for b in blocks(lines):
+            if b.kind not in ELEMENTS:
+                continue
+            x, y = (get_prop(lines, b, k) for k in ("Canvas X", "Canvas Y"))
+            self._elements.append((b.kind, b.name, float(x) if x else math.nan, float(y) if y else math.nan))
+            if b.kind in ("Source", "Diversion"):
+                g = get_prop(lines, b, "Flow Gage")
+                method = get_prop(lines, b, "Flow Method") or get_prop(lines, b, "Flow Diverter") or ""
+                if g and method in ("GAGE_FLOW", "Specified"):
+                    self._flow_readers.setdefault(g, []).append(b.name)
+        top = find_block(lines, "Basin")
+        self._basin_units = (get_prop(lines, top, "Unit System") or "English").lower()
+        self._xy = {name: (x, y) for _, name, x, y in self._elements}
+
+    def _read_gages(self) -> None:
+        """The precipitation gages the met model's subbasins read, and the flow gages sources and diversions read."""
+        gage_file = self.project.gage_file
+        glines = _lines(gage_file) if gage_file.exists() else []
+        defined = {b.name: b for b in blocks(glines) if b.kind == "Gage"}
+        mlines = _lines(self._met)
+        rain: dict[str, list[str]] = {}
+        for b in blocks(mlines):
+            if b.kind != "Subbasin":
+                continue
+            for ln in mlines[b.start + 1: b.end]:
+                if ln.strip().startswith("Gage:"):
+                    g = ln.split(":", 1)[1].strip()
+                    gb = defined.get(g)
+                    if gb is not None and (get_prop(glines, gb, "Gage Type") or "").lower() == "precipitation":
+                        rain.setdefault(g, []).append(b.name)
+        self._gages: dict[str, list[_Gage]] = {"precipitation": [], "flow": []}
+        for kind, found in (("precipitation", rain), ("flow", self._flow_readers)):
+            for g, readers in found.items():
+                if g not in defined:
+                    raise KeyError(f"gage {g!r} is used but not defined in {gage_file.name}")
+                gb = defined[g]
+                orig = {k: get_prop(glines, gb, k) for k in ("Data Source Type", "Filename", "Pathname")}
+                self._gages[kind].append(_Gage(g, kind, orig, readers))
+
+    # ------------------------------------------------------------- running
+    def _compute(self, start: datetime, end: datetime, start_state: str | None, save_state: str | None,
+                 dss: str) -> float:
+        prj = self.project
+        prj.set_window(self.run, start, end)
+        prj.set_states(self.run, start_state, save_state, end if save_state else None, dss_file=dss)
+        (prj.folder / dss).unlink(missing_ok=True)
+        before = self._log.read_text(errors="replace") if self._log.exists() else ""
+        seconds = self.engine.compute(prj.hms, self.run)
+        log = self._log.read_text(errors="replace") if self._log.exists() else ""
+        if log.startswith(before):
+            log = log[len(before):]
+        bad = [ln.strip() for ln in log.splitlines() if re.search(r"\bERROR\s+\d+", ln) or "WARNING 15303" in ln]
+        if bad:
+            raise RuntimeError(f"HEC-HMS window {start} to {end} failed:\n" + "\n".join(bad[:20]))
+        if save_state and not prj.state_file(save_state).is_file():
+            raise RuntimeError(f"HEC-HMS window {start} to {end} saved no state; see {self._log}")
+        return seconds
+
+    def _probe(self) -> list[_Series]:
+        """Compute the run's first time step once, and list what it writes, so the variables are known."""
+        start = self.start_datetime
+        self._compute(start, start + timedelta(minutes=2 * self._interval), self._first_state, None, "bmi_probe.dss")
+        out: list[_Series] = []
+        for which, f in (("run", self.project.folder / "bmi_probe.dss"), ("met", self._met_dss)):
+            if not f.exists():
+                continue
+            seen = set()
+            for p in self.engine.catalog(f):
+                c = _condensed(p)
+                parts = c.split("/")
+                if len(parts) < 7 or c in seen or parts[3] not in _RESULTS:
+                    continue
+                if which == "met" and not parts[6].upper().startswith("MET:"):
+                    continue
+                seen.add(c)
+                out.append(_Series(which, c, parts[3], parts[2], 0.0))
+            got = self.engine.read(f, [s.path for s in out if s.dss == which]) if seen else {}
+            for s in out:
+                if s.dss == which and s.path in got:
+                    s.factor = _si(got[s.path]["units"])
+            # a series HEC-HMS writes once, at the start, isn't computed (canopy storage with no canopy method)
+            out = [s for s in out if s.dss != which or len(got.get(s.path, {}).get("values", [])) > 1]
+        (self.project.folder / "bmi_probe.dss").unlink(missing_ok=True)
+        return out
+
+    def _define(self) -> None:
+        kinds = {"subbasins": "Subbasin", "reservoirs": "Reservoir", "diversions": "Diversion"}
+
+        def grid(key: str, ids: list[str], xy: list[tuple[float, float]]) -> int:
+            if key not in self._grid_index:
+                self._grid_index[key] = len(self._grids)
+                self._grids.append(_Grid(list(ids), np.array([p[0] for p in xy], dtype=float),
+                                         np.array([p[1] for p in xy], dtype=float)))
+            return self._grid_index[key]
+
+        def ids_of(key: str) -> list[str]:
+            if key == "elements":
+                return [n for _, n, _, _ in self._elements]
+            return [n for k, n, _, _ in self._elements if k == kinds[key]]
+
+        order = ("elements", "subbasins", "reservoirs", "diversions")
+        self._where: dict[str, list[tuple[int, _Series]]] = {}
+        for s in sorted(self._series, key=lambda s: order.index(_RESULTS[s.param][1])):
+            name, key, how = _RESULTS[s.param]
+            ids = ids_of(key)
+            if s.element not in ids:
+                continue
+            g = grid(key, ids, [self._xy[i] for i in ids])
+            n = len(ids)
+            if name not in self._vars:
+                if how == "end":
+                    self._vars[name] = _Var(g, self._units(s.param), np.full(n, np.nan))
+                else:
+                    u = "m3" if how == "volume" else "m"
+                    self._vars[name] = _Var(g, u, np.zeros(n))
+                    self._vars[name + LAST_UPDATE] = _Var(g, u, np.zeros(n))
+            self._where.setdefault(name, []).append((ids.index(s.element), s))
+        for kind, var in (("precipitation", INPUT_RAIN), ("flow", INPUT_FLOW)):
+            gages = self._gages[kind]
+            if not gages:
+                continue
+            xy = []
+            for gg in gages:
+                pts = [self._xy[r] for r in gg.readers if r in self._xy]
+                xy.append((float(np.mean([p[0] for p in pts])) if pts else math.nan,
+                           float(np.mean([p[1] for p in pts])) if pts else math.nan))
+            g = grid(f"{kind} gages", [gg.name for gg in gages], xy)
+            self._vars[var] = _Var(g, "m s-1" if kind == "precipitation" else "m3 s-1", np.full(len(gages), np.nan))
+        self._inputs = tuple(n for n in (INPUT_RAIN, INPUT_FLOW) if n in self._vars) + tuple(
+            n for n in _STATES if n in self._vars)
+
+    @staticmethod
+    def _units(param: str) -> str:
+        if param.startswith("FLOW"):
+            return "m3 s-1"
+        if param == "STORAGE":
+            return "m3"
+        return "m"
+
+    # ------------------------------------------------------------------- time
+    def update(self) -> None:
+        self.update_until(min(self._t + self._step, self._end))
+
+    def update_until(self, time: float) -> None:
+        self._check_open()
+        time = float(time)
+        if time <= self._t + 1e-6:
+            raise ValueError(f"update_until({time}): the model is already at {self._t} s")
+        if time > self._end + 1e-6:
+            raise ValueError(f"update_until({time}): past the control's end, {self._end} s")
+        dt = self._interval * 60
+        if abs(time / dt - round(time / dt)) > 1e-9:
+            raise ValueError(f"update_until({time}): not on the control's {self._interval} minute time step")
+        if time - self._t < 2 * dt - 1e-6:
+            raise ValueError(f"update_until({time}): HEC-HMS computes at least two time steps "
+                             f"({2 * self._interval} minutes; ERROR 15257 for one)")
+        self._run_window(self._t, round(time / dt) * dt)
+
+    def _run_window(self, t0: float, t1: float) -> None:
+        start = self.start_datetime + timedelta(seconds=t0)
+        end = self.start_datetime + timedelta(seconds=t1)
+        self._write_inputs(start, end)
+        if self._state is not None:
+            self.project.repair_state(self._state)
+            self._apply_states()
+        name = f"bmi_w{self._k:05d}"
+        first = self._state if self._state is not None else self._first_state
+        seconds = self._compute(start, end, first, name, RUN_DSS)
+        self._read(start, end)
+        window = {"start": start, "end": end, "seconds": round(seconds, 3), "state": name}
+        if self._keep_results:
+            kept = self.run_dir / "results" / f"{name}.dss"
+            kept.parent.mkdir(exist_ok=True)
+            shutil.copy2(self.project.folder / RUN_DSS, kept)
+            window["results"] = kept
+        self.windows.append(window)
+        self._state = name
+        self._k += 1
+        self._t = t1
+
+    def _write_inputs(self, start: datetime, end: datetime) -> None:
+        """Each set gage as a constant series over the window, in bmi_inputs.dss; unset ones read their own."""
+        dt = timedelta(minutes=self._interval)
+        e = dss_interval(self._interval)
+        for kind, var in (("precipitation", INPUT_RAIN), ("flow", INPUT_FLOW)):
+            if var not in self._vars:
+                continue
+            for gg, q in zip(self._gages[kind], self._vars[var].value):
+                if math.isnan(q):
+                    self._point(gg, None)
+                    continue
+                label = re.sub(r"[/\\]", "_", gg.name).upper()
+                if kind == "precipitation":
+                    metric = self._met_units == "metric"
+                    units, f = ("MM", 0.001) if metric else ("IN", 0.0254)
+                    path = f"/BMI/{label}/PRECIP-INC//{e}/INPUT/"
+                    times = [start + dt * i for i in range(0, int((end - start) / dt) + 2)]
+                    vals = [q * self._interval * 60 / f] * len(times)
+                    kind_dss = "PER-CUM"
+                else:
+                    metric = self._basin_units == "metric"
+                    units, f = ("CMS", 1.0) if metric else ("CFS", 0.028316846592)
+                    path = f"/BMI/{label}/FLOW//{e}/INPUT/"
+                    times = [start + dt * i for i in range(-1, int((end - start) / dt) + 2)]
+                    vals = [q / f] * len(times)
+                    kind_dss = "INST-VAL"
+                self.engine.write(self.project.folder / INPUT_DSS, path, [hec_minutes(t) for t in times], vals,
+                                  units, kind_dss)
+                self._point(gg, path)
+
+    def _point(self, gage: _Gage, path: str | None) -> None:
+        """Point a gage at the wrapper's series, or (None) back at its own."""
+        want = gage.original if path is None else {"Data Source Type": "External DSS", "Filename": INPUT_DSS,
+                                                   "Pathname": path}
+        if (gage.now or gage.original) == want:
+            return
+        edit_file(self.project.gage_file, "Gage", gage.name, want)
+        gage.now = want
+
+    def _apply_states(self) -> None:
+        if not self._pending:
+            return
+        path = self.project.state_file(self._state)
+        with open(path, newline="") as fh:
+            text = fh.read()
+        nl = "\r\n" if "\r\n" in text else "\n"
+        lines = text.splitlines()
+        ids = self._grids[self._grid_index["subbasins"]].ids
+        for (var, i), mm in self._pending.items():
+            key, nth = _STATES[var]
+            b = find_block(lines, "Subbasin", ids[i])
+            hits = [j for j in range(b.start + 1, b.end) if lines[j].strip().startswith(key + ":")]
+            if len(hits) <= nth:
+                raise KeyError(f"subbasin {ids[i]!r}'s saved state has no {key!r} #{nth + 1}")
+            j = hits[nth]
+            lines[j] = lines[j][: lines[j].index(key)] + f"{key}: {mm!r}"
+        with open(path, "w", newline="") as fh:
+            fh.write(nl.join(lines) + nl)
+        self._pending.clear()
+
+    def _read(self, start: datetime, end: datetime) -> None:
+        t0, t1 = hec_minutes(start), hec_minutes(end)
+        got: dict[str, dict] = {}
+        run_paths = [s.path for s in self._series if s.dss == "run"]
+        met_paths = [s.path for s in self._series if s.dss == "met"]
+        if run_paths:
+            got.update(self.engine.read(self.project.folder / RUN_DSS, run_paths))
+        if met_paths:
+            got.update(self.engine.read(self._met_dss, met_paths, dss_time(start), dss_time(end)))
+        for name, where in self._where.items():
+            _, _, how = _RESULTS[where[0][1].param]
+            var = self._vars[name]
+            if how != "end":
+                last = self._vars[name + LAST_UPDATE].value
+                last[:] = 0.0
+            for i, s in where:
+                rec = got.get(s.path)
+                if rec is None:
+                    raise RuntimeError(f"HEC-HMS wrote no {s.path} for the window ending {end}")
+                pts = [(t, v) for t, v in zip(rec["times"], rec["values"]) if t0 <= t <= t1]
+                if how == "sum":
+                    total = sum(v for t, v in pts if t > t0 and v is not None) * s.factor
+                    last[i] = total
+                    var.value[i] += total
+                    continue
+                at_end = [v for t, v in pts if t == t1]
+                if not at_end or at_end[0] is None:
+                    raise RuntimeError(f"HEC-HMS wrote no value of {s.path} at {end}")
+                if how == "volume":
+                    last[i] = at_end[0] * s.factor
+                    var.value[i] += last[i]
+                else:
+                    var.value[i] = at_end[0] * s.factor
+
+    def get_current_time(self) -> float:
+        return self._t
+
+    def get_start_time(self) -> float:
+        return 0.0
+
+    def get_end_time(self) -> float:
+        return self._end
+
+    def get_time_step(self) -> float:
+        return self._step
+
+    def get_time_units(self) -> str:
+        return "s"
+
+    # ---------------------------------------------------------------- finish
+    def finalize(self) -> None:
+        if getattr(self, "engine", None) is not None:
+            self.engine.close()
+        self._open = False
+
+    def _check_open(self):
+        if not self._open:
+            raise RuntimeError("the model isn't initialized")
+
+    # -------------------------------------------------------------- metadata
+    def get_component_name(self) -> str:
+        return self._name
+
+    def get_output_var_names(self) -> tuple[str, ...]:
+        return tuple(self._vars)
+
+    def get_input_var_names(self) -> tuple[str, ...]:
+        return self._inputs
+
+    def get_input_item_count(self) -> int:
+        return len(self._inputs)
+
+    def get_output_item_count(self) -> int:
+        return len(self._vars)
+
+    def _var(self, name: str) -> _Var:
+        try:
+            return self._vars[name]
+        except KeyError:
+            raise KeyError(f"no variable {name!r}") from None
+
+    def get_var_grid(self, name: str) -> int:
+        return self._var(name).grid
+
+    def get_var_units(self, name: str) -> str:
+        return self._var(name).units
+
+    def get_var_type(self, name: str) -> str:
+        return str(self._var(name).value.dtype)
+
+    def get_var_itemsize(self, name: str) -> int:
+        return self._var(name).value.itemsize
+
+    def get_var_nbytes(self, name: str) -> int:
+        return self._var(name).value.nbytes
+
+    def get_var_location(self, name: str) -> str:
+        self._var(name)
+        return "node"
+
+    def object_ids(self, grid: int) -> list[str]:
+        """Each node's HEC-HMS name: an element, or a gage."""
+        return list(self._grids[grid].ids)
+
+    def get_object_index(self, name: str, object_id: str) -> int:
+        return self._grids[self.get_var_grid(name)].ids.index(object_id)
+
+    # ---------------------------------------------------------------- values
+    def get_value(self, name: str, dest: np.ndarray) -> np.ndarray:
+        dest[:] = self._var(name).value
+        return dest
+
+    def get_value_ptr(self, name: str) -> np.ndarray:
+        return self._var(name).value
+
+    def get_value_at_indices(self, name: str, dest: np.ndarray, inds: np.ndarray) -> np.ndarray:
+        dest[:] = self._var(name).value[np.asarray(inds, dtype=int)]
+        return dest
+
+    def set_value(self, name: str, src: np.ndarray) -> None:
+        self.set_value_at_indices(name, np.arange(self._var(name).value.size), src)
+
+    def set_value_at_indices(self, name: str, inds: np.ndarray, src: np.ndarray) -> None:
+        """Set an input.
+
+        - ``atmosphere_water__precipitation_leq-volume_flux`` (m s-1, at least 0), on the precipitation gages the met
+          model reads: the gage's rain, constant over each following update, until set again. NaN gives the gage back
+          its own series. Every subbasin reading the gage takes it as its met method says (its own gage, or a weight).
+        - ``boundary_water__volume_flow_rate`` (m3 s-1), on the flow gages that sources (gage flow) and specified
+          diversions read: the flow, held the same way. HEC-HMS caps a diversion at the element's inflow;
+          ``diversion_water__volume_flow_rate`` gives what it took.
+        - Subbasin states (``soil_water__depth``, ``groundwater_layer_1_water__depth``, ``..._layer_2_...``,
+          ``canopy_water__depth``, ``land_surface_depression_water__depth``; m, at least 0): written into the saved
+          state the next update starts from, once. They can be set after the first update.
+        """
+        self._check_open()
+        if name not in self._inputs:
+            raise KeyError(f"{name!r} isn't an input; inputs are {self._inputs}")
+        inds = np.atleast_1d(np.asarray(inds, dtype=int))
+        src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
+        var = self._vars[name]
+        if name in (INPUT_RAIN, INPUT_FLOW):
+            if np.any(~np.isnan(src) & ~np.isfinite(src)):
+                raise ValueError(f"{name}: values must be finite, or NaN for the gage's own")
+            if name == INPUT_RAIN and np.any(src < 0):
+                raise ValueError(f"{name}: rain must be at least 0 (NaN for the gage's own)")
+            var.value[inds] = src
+            return
+        if self._state is None:
+            raise RuntimeError(f"{name}: states can be set after the first update, from the state it saved")
+        if not np.all(np.isfinite(src)) or np.any(src < 0):
+            raise ValueError(f"{name}: states must be finite and at least 0")
+        for i, v in zip(inds, src):
+            self._pending[(name, int(i))] = float(v) * 1000.0  # HEC-HMS keeps states in mm
+            var.value[i] = v
+
+    # ----------------------------------------------------------------- grids
+    def _grid(self, grid: int) -> _Grid:
+        return self._grids[grid]
+
+    def get_grid_type(self, grid: int) -> str:
+        self._grid(grid)
+        return "points"
+
+    def get_grid_rank(self, grid: int) -> int:
+        return 2
+
+    def get_grid_size(self, grid: int) -> int:
+        return len(self._grid(grid).ids)
+
+    def get_grid_node_count(self, grid: int) -> int:
+        return len(self._grid(grid).ids)
+
+    def get_grid_x(self, grid: int, x: np.ndarray) -> np.ndarray:
+        x[:] = self._grid(grid).x
+        return x
+
+    def get_grid_y(self, grid: int, y: np.ndarray) -> np.ndarray:
+        y[:] = self._grid(grid).y
+        return y
+
+    def get_grid_z(self, grid: int, z: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("grids are 2D (x, y)")
+
+    def get_grid_shape(self, grid: int, shape: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("no structured grids")
+
+    def get_grid_spacing(self, grid: int, spacing: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("no uniform rectilinear grids")
+
+    def get_grid_origin(self, grid: int, origin: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("no uniform rectilinear grids")
+
+    def get_grid_edge_count(self, grid: int) -> int:
+        raise NotImplementedError("points grids have no edges")
+
+    def get_grid_face_count(self, grid: int) -> int:
+        raise NotImplementedError("points grids have no faces")
+
+    def get_grid_edge_nodes(self, grid: int, edge_nodes: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("points grids have no edges")
+
+    def get_grid_face_edges(self, grid: int, face_edges: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("points grids have no faces")
+
+    def get_grid_face_nodes(self, grid: int, face_nodes: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("points grids have no faces")
+
+    def get_grid_nodes_per_face(self, grid: int, nodes_per_face: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("points grids have no faces")
