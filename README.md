@@ -1,5 +1,9 @@
 # hechms-bmi
 
+[![PyPI](https://img.shields.io/pypi/v/hechms-bmi)](https://pypi.org/project/hechms-bmi/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25065253.svg)](https://doi.org/10.5281/zenodo.25065253)
+[![test](https://github.com/northlinehydrology/hechms-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/hechms-bmi/actions/workflows/test.yml)
+
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HEC-HMS, HEC's hydrologic model. It steps HEC's own program one window at a time (a day, for a coupled basin model) through HEC-HMS's own
 saved states, so a driver can run HEC-HMS beside other models.
 
@@ -9,7 +13,7 @@ if HEC asks. It contains no HEC software: you install HEC-HMS yourself, under HE
 through HEC's published scripting interface and the project files HEC-HMS reads and writes; it does not decompile
 or modify HEC-HMS.
 
-**Status:** 0.1.0, alpha. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
+**Status:** 0.1.0, released 2026-12-10 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
 (COMPATIBILITY.md).
 
 ```python
@@ -130,6 +134,12 @@ with Engine("/Applications/HEC-HMS-4.14.app") as hms:    # or the Linux folder h
     prj.set_states("1970 simulation", start_state="w0", save_state="w1", save_at=end, dss_file="w1.dss")
     hms.compute(prj.hms, "1970 simulation")
     flow = hms.read(prj.folder / "w1.dss", ["//Station I/FLOW//1Hour/RUN:1970 simulation/"])
+```
+
+## Install
+
+```bash
+pip install hechms-bmi
 ```
 
 ## Requirements
