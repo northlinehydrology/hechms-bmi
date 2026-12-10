@@ -49,12 +49,16 @@ def _series(tsc):
 
 
 def read(msg):
-    """Whole time series, each path condensed (D part blank) or not; non-time-series records are left out."""
+    """Time series, each path condensed (D part blank) or not; non-time-series records are left out. With "start"
+    and "end" (HEC-DSS's "01JAN1970 0100"), only that time window; otherwise the whole series."""
     d = HecDss.open(msg["dss"])
     out = {}
     try:
         for path in msg["paths"]:
-            rec = d.get(path, True)
+            if msg.get("start"):
+                rec = d.get(path, msg["start"], msg["end"])
+            else:
+                rec = d.get(path, True)
             if isinstance(rec, TimeSeriesContainer) and rec.values is not None:
                 out[path] = _series(rec)
     finally:
