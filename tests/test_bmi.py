@@ -281,3 +281,21 @@ def test_set_state_in_every_band(engine, sample):
     m.finalize()
     text = m.project.state_file(state).read_text()
     assert text.count("Soil Storage: 100.0") == 2
+
+
+def test_set_state_before_the_first_update(sample):
+    """Before the first update a state reads NaN (none saved yet) and can only be set to what it reads, which
+    changes nothing: the run is as if it hadn't been set. Any value is refused."""
+    runs = {}
+    for case in ("as is", "same"):
+        m = _model(_tifton(sample, days=2))
+        soil = m.get_value_ptr("soil_water__depth").copy()
+        assert np.isnan(soil).all()
+        if case == "same":
+            m.set_value("soil_water__depth", soil)
+            with pytest.raises(RuntimeError, match="after the first update"):
+                m.set_value("soil_water__depth", np.full_like(soil, 0.1))
+        m.update()
+        runs[case] = m.get_value_ptr("soil_water__depth")[0]
+        m.finalize()
+    assert runs["same"] == runs["as is"]

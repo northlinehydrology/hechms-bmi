@@ -693,8 +693,9 @@ class HecHmsBmi(Bmi):
           met model's subbasins read (its "Specified ET" method): the potential ET, held the same way.
         - Subbasin states (``soil_water__depth``, ``groundwater_layer_1_water__depth``, ``..._layer_2_...``,
           ``canopy_water__depth``, ``land_surface_depression_water__depth``; m, at least 0): written into the saved
-          state the next update starts from, once. They can be set after the first update. In a subbasin with
-          elevation bands (temperature-index snow), every band's store is set to the value.
+          state the next update starts from, once. They can be set after the first update. Before it they read NaN
+          (no state saved yet), and setting NaN back is taken as the nothing it changes. In a subbasin with elevation
+          bands (temperature-index snow), every band's store is set to the value.
         """
         self._check_open()
         if name not in self._inputs:
@@ -712,6 +713,10 @@ class HecHmsBmi(Bmi):
             var.value[inds] = src
             return
         if self._state is None:
+            # no saved state to write into before the first update; a state equal to its value now changes
+            # nothing, and is taken as that, so what get_value gives can be set back
+            if np.array_equal(src, var.value[inds], equal_nan=True):
+                return
             raise RuntimeError(f"{name}: states can be set after the first update, from the state it saved")
         if not np.all(np.isfinite(src)) or np.any(src < 0):
             raise ValueError(f"{name}: states must be finite and at least 0")
