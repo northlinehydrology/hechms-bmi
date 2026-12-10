@@ -7,8 +7,8 @@ is supported only when that has been done and the suite passes on it.
 
 | HEC-HMS | Build | Status | Tested on |
 |---|---|---|---|
-| 4.14 (Sep 2026) | macOS (x86-64, under Rosetta) | **In development** | macOS 14 arm64; HEC's Tifton, Castro, Tenk and River Bend samples |
-| 4.14 | Linux x86-64 | **In development** | in Docker (`ubuntu:22.04`, `linux/amd64`, Rosetta) on macOS 14 arm64: a Tifton window bit-identical to the macOS build, results and state |
+| 4.14 (Sep 2026) | macOS (x86-64, under Rosetta) | **Tested** (0.1.0) | macOS 14 arm64; HEC's Tifton, Castro, Tenk and River Bend samples, restarts and the BMI against unbroken runs |
+| 4.14 | Linux x86-64 | **Partly tested** | in Docker (`ubuntu:22.04`, `linux/amd64`, Rosetta) on macOS 14 arm64: a Tifton window bit-identical to the macOS build, results and state |
 | 4.13 and earlier | | Not tested | — |
 
 ## Platforms

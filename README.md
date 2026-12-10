@@ -1,7 +1,6 @@
 # hechms-bmi
 
-A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HEC-HMS, HEC's hydrologic model, under
-way. It steps HEC's own program one window at a time (a day, for a coupled basin model) through HEC-HMS's own
+A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HEC-HMS, HEC's hydrologic model. It steps HEC's own program one window at a time (a day, for a coupled basin model) through HEC-HMS's own
 saved states, so a driver can run HEC-HMS beside other models.
 
 **hechms-bmi is not affiliated with or endorsed by the U.S. Army Corps of Engineers or its Hydrologic Engineering
@@ -10,9 +9,30 @@ if HEC asks. It contains no HEC software: you install HEC-HMS yourself, under HE
 through HEC's published scripting interface and the project files HEC-HMS reads and writes; it does not decompile
 or modify HEC-HMS.
 
-**Status:** exploratory (phase 1). The engine (a headless HEC-HMS session), the project-file editing and the
-restart tests are here; the BMI class is not written yet (`docs/bmi-proposal.md`). Tested on HEC-HMS 4.14's macOS
-build on Apple silicon (COMPATIBILITY.md).
+**Status:** 0.1.0, alpha. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
+(COMPATIBILITY.md).
+
+```python
+import numpy as np
+from hechms_bmi import HecHmsBmi
+
+m = HecHmsBmi()
+m.initialize("tifton.toml")       # the project, the run, HEC-HMS's install, a daily time step (docs/bmi.md)
+gages = m.object_ids(m.get_var_grid("atmosphere_water__precipitation_leq-volume_flux"))   # ["Gage 38"]
+m.set_value("atmosphere_water__precipitation_leq-volume_flux", np.array([0.01 / 86400]))  # 10 mm over the day
+m.update()                        # one day of HEC's own HEC-HMS, from the state it saved last
+q = m.get_value_ptr("element_water__volume_flow_rate")       # each element's outflow, m3 s-1
+recharge = m.get_value_ptr("aquifer_water__recharge_depth_last_update")   # m, per subbasin
+m.finalize()
+```
+
+```toml
+# tifton.toml
+project = "tifton/tifton.hms"
+run = "1970 simulation"
+hms = "/Applications/HEC-HMS-4.14.app"
+time_step = 86400
+```
 
 ## Why
 
@@ -23,6 +43,20 @@ call: a simulation run goes from its start to its end. So this wrapper runs it i
 state HEC-HMS saved at the end of the one before.
 
 ## What the tests found
+
+Runs stepped through `HecHmsBmi`, a day at a time, give what one unbroken HEC-HMS run gives: every output variable,
+after every update (`scripts/bmi_check.py`, `docs/restart-tests.md`):
+
+| HEC sample | Updates | Through the BMI against one unbroken run |
+|---|---|---|
+| Tifton | 180 daily | every flow, store and depth identical at every update |
+| River Bend | 365 daily | subbasins, reach and junction identical; reservoir outflow, elevation and storage within 5e-15 relative |
+| Tenk | 5 daily | flows identical or within 7e-15 cfs; depths identical |
+| Castro | 7 hourly | identical but one baseflow, within 3e-18 m3 s-1 |
+
+Outflow volumes agree to 3e-14 relative or better; the reference there is a difference of the unbroken run's
+cumulative volumes, which rounds. Inputs reach HEC-HMS exactly as set (`tests/test_bmi.py`): 10 mm on a gage over a
+day gave the subbasin 10 mm, a source set to 2 m3 s-1 added 2 m3 s-1, and a diversion set to 0.1 m3 s-1 took it.
 
 Restarts through HEC-HMS's saved states match an unbroken run exactly or to the last bit of a double
 (`docs/restart-tests.md`):
@@ -37,11 +71,25 @@ Restarts through HEC-HMS's saved states match an unbroken run exactly or to the 
 The only differences are single-bit ones in a few routing, recession-baseflow and reservoir states that HEC-HMS
 recomputes when it starts from a state, and they don't grow. One HEC-HMS defect turned up: a state saved with a
 reservoir pump that hasn't switched can't be read back; the wrapper drops the offending line, and the year's chain
-then matches (`docs/upstream-drafts.md`). Every input a coupling would set was found and checked by experiment
+then matches (`docs/hechms-notes.md`). Every input a coupling would set was found and checked by experiment
 (`docs/hechms-notes.md`): precipitation gages, gage-driven sources and specified-flow diversions read from a DSS
 file the wrapper writes before each window, and subbasin states (soil, groundwater, canopy) set by editing the
 saved state file. A window that runs out of gage data or uses a storm method that scales to the run's length is not
 safe; the notes say which.
+
+## The BMI
+
+The wrapper exposes the project as built (`docs/bmi.md`). It adds no elements and changes no methods; a coupling
+that needs a source, a diversion or a gage the project lacks builds it into the project first.
+
+- **Inputs** are the time series the run already reads: rain on each precipitation gage its met model uses, and the
+  flow on each flow gage its sources and specified diversions use, held constant over each update until set again.
+  Soil moisture accounting's stores (soil, groundwater layers, canopy, surface) can be set in the saved state.
+- **Outputs** are what the run writes: each element's flow and outflow volume; each subbasin's baseflow, direct
+  runoff, stores, and rain, losses, infiltration, ET, percolation and aquifer recharge over the update; reservoir
+  elevation and storage; diversion flows. All in SI.
+- **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.
+  A window with an `ERROR` in HEC-HMS's log stops the model.
 
 ## How it works
 
@@ -51,10 +99,9 @@ safe; the notes say which.
    records with HEC's Java DSS library (`engine.py`).
 2. **Each window.** The wrapper sets the control's start and end, the run's start state (the one saved by the last
    window) and save state (at this window's end), and a DSS file of its own (`project.py`). Inputs set through the
-   BMI are written as DSS series that HEC-HMS's gages read.
+   BMI are written as DSS series that the project's gages then read.
 3. **Read.** Each element's results at the window's end, and over the window, come from the DSS file HEC-HMS wrote;
-   precipitation and evapotranspiration from the met model's own DSS file. States are in HEC-HMS's saved state file
-   (plain text, every value a full double).
+   precipitation and evapotranspiration from the met model's own DSS file.
 
 ## Running HEC-HMS headless
 
@@ -70,6 +117,8 @@ Mac with Apple silicon; the first is used:
   results and a state bit-identical to the macOS build's. Its launcher `hec-hms.sh` insists on a display or Xvfb;
   the wrapper calls Java directly instead. The container's start adds about 10 s, once per session.
 - **HEC's Linux build natively** on Linux x86-64, the same way. Not yet tested.
+
+The engine can also be used alone:
 
 ```python
 from hechms_bmi.engine import Engine
@@ -94,6 +143,7 @@ with Engine("/Applications/HEC-HMS-4.14.app") as hms:    # or the Linux folder h
 ```bash
 uv sync
 uv run pytest                     # project files; HEC-HMS tests where HEC-HMS and its samples are present
+uv run python scripts/bmi_check.py tifton castro tenk river_bend
 uv run python scripts/restart_test.py tifton castro tenk river_bend
 uv run python scripts/read_source.py
 uv run python scripts/probe_keywords.py
@@ -105,12 +155,11 @@ them they are skipped. Neither is in this repository.
 
 ## Layout
 
-- `src/hechms_bmi/`: `engine.py` (the HEC-HMS session), `jython/session.py` (the script that runs inside HEC-HMS),
-  `project.py` (HEC-HMS's text files: control, run, states).
-- `scripts/`: the restart tests (`restart_test.py`), where each input is read (`read_source.py`), and which
-  spellings HEC-HMS takes in its files (`probe_keywords.py`).
-- `docs/`: HEC-HMS notes, restart tests, the proposed BMI (`bmi-proposal.md`), and defects drafted for HEC
-  (`upstream-drafts.md`, not sent).
+- `src/hechms_bmi/`: `bmi.py` (`HecHmsBmi`), `engine.py` (the HEC-HMS session), `jython/session.py` (the script
+  that runs inside HEC-HMS), `project.py` (HEC-HMS's text files: control, run, gages, states).
+- `scripts/`: the BMI against unbroken runs (`bmi_check.py`), the restart tests (`restart_test.py`), where each input
+  is read (`read_source.py`), and which spellings HEC-HMS takes in its files (`probe_keywords.py`).
+- `docs/`: the BMI (`bmi.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
 
 ## License
 
