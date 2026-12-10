@@ -3,15 +3,20 @@ and its samples (conftest.py)."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from hechms_bmi.bmi import INPUT_FLOW, INPUT_RAIN, HecHmsBmi
+from hechms_bmi.bmi import INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi
 from hechms_bmi.project import Project, edit_file
 
 from conftest import HOME
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from snow_sample import make_snowy  # noqa: E402
 
 RUN = "1970 simulation"
 
@@ -175,3 +180,99 @@ def test_set_state(sample):
         m.finalize()
     assert runs["same"] == runs["as is"]
     assert runs["half"][0] < 0.6 * runs["as is"][0]
+
+
+def _snowy(sample, engine, et: str, start: datetime, days: int) -> Project:
+    """Tifton with temperature-index snow in two bands and an air temperature gage (scripts/snow_sample.py)."""
+    prj = sample("tifton")
+    (prj.folder / prj.run(RUN)["DSS File"]).unlink(missing_ok=True)
+    make_snowy(prj, engine, et=et)
+    prj.set_window(RUN, start, start + timedelta(days=days))
+    return prj
+
+
+def test_snow_stepped_matches_one_run(engine, sample):
+    """Four daily updates in mid-February, with snow on the ground, against one unbroken run: snow water equivalent,
+    the pack's liquid water and cold content, and the outlet's flow."""
+    start = datetime(1970, 2, 15, 1)
+    one, prj = _snowy(sample, engine, "hamon", start, 4), _snowy(sample, engine, "hamon", start, 4)
+    one.set_states(RUN, None, None, None, dss_file="one.dss")
+    engine.compute(one.hms, RUN)
+    m = _model(prj)
+    names = ("snowpack__liquid-equivalent_depth", "snowpack_liquid_water__depth",
+             "snowpack__cold_content_liquid-equivalent_depth", "element_water__volume_flow_rate")
+    got = []
+    while m.get_current_time() < m.get_end_time():
+        m.update()
+        got.append([m.get_value_ptr(n).copy() for n in names])
+    m.finalize()
+    ref = {}
+    for n, par in zip(names[:3], ("SWE", "LIQUID WATER", "COLD CONTENT")):
+        p = f"//74006/{par}//1Hour/RUN:1970 simulation/"
+        ref[n] = np.array(engine.read(one.folder / "one.dss", [p])[p]["values"][::24][1:]) * 0.0254
+    p = "//Station I/FLOW//1Hour/RUN:1970 simulation/"
+    ref[names[3]] = np.array(engine.read(one.folder / "one.dss", [p])[p]["values"][::24][1:]) * 0.028316846592
+    swe = ref["snowpack__liquid-equivalent_depth"]
+    assert swe.min() > 0.001 and np.ptp(swe) > 0.005  # there is snow, and it changes
+    for k, n in enumerate(names):
+        col = -1 if n == names[3] else 0
+        assert np.allclose([g[k][col] for g in got], ref[n], rtol=1e-12, atol=1e-15), n
+
+
+def test_temperature_on_a_gage(engine, sample):
+    """A cold day: Tifton's rain falls as snow and stays. Then a warm one: the pack melts. The subbasin's air
+    temperature is what was set."""
+    prj = _snowy(sample, engine, "hamon", datetime(1970, 1, 1, 1), 2)
+    m = _model(prj)
+    g = m.get_var_grid(INPUT_TEMP)
+    assert m.object_ids(g) == ["Thermo"]
+    assert m.get_var_units(INPUT_TEMP) == "degC"
+    assert INPUT_TEMP in m.get_input_var_names()
+    m.set_value(INPUT_TEMP, np.array([-15.0]))
+    m.set_value(INPUT_RAIN, np.array([0.02 / 86400]))  # 20 mm, all of it snow
+    m.update()
+    assert m.get_value_ptr("land_surface_air__temperature")[0] == pytest.approx(-15.0, abs=1e-9)
+    swe = m.get_value_ptr("snowpack__liquid-equivalent_depth")[0]
+    assert m.get_value_ptr("land_surface_water__rain_and_snowmelt_depth_last_update")[0] == 0.0
+    # the bands started with 0 and 25.4 mm (0.6 and 0.4 of the area): 10.16 mm, plus the day's snow less the canopy's
+    assert swe == pytest.approx(0.01016 + m.get_value_ptr("canopy_water__throughfall_depth_last_update")[0],
+                                rel=1e-9)
+    cold_pet = m.get_value_ptr("land_surface_water__potential_evapotranspiration_depth_last_update")[0]
+    m.set_value(INPUT_TEMP, np.array([10.0]))
+    m.set_value(INPUT_RAIN, np.array([0.0]))
+    m.update()
+    # Hamon's ET is computed from the same temperature
+    assert m.get_value_ptr("land_surface_water__potential_evapotranspiration_depth_last_update")[0] > 2 * cold_pet
+    assert m.get_value_ptr("land_surface_air__temperature")[0] == pytest.approx(10.0, abs=1e-9)
+    assert m.get_value_ptr("snowpack__liquid-equivalent_depth")[0] < swe
+    assert m.get_value_ptr("land_surface_water__rain_and_snowmelt_depth_last_update")[0] > 0.0
+    m.finalize()
+
+
+def test_et_on_a_gage(engine, sample):
+    prj = _snowy(sample, engine, "gage", datetime(1970, 4, 1, 1), 2)
+    m = _model(prj)
+    assert m.object_ids(m.get_var_grid(INPUT_PET)) == ["PET"]
+    rate = 0.004 / 86400  # 4 mm a day
+    m.set_value(INPUT_PET, np.array([rate]))
+    m.update()
+    pet = m.get_value_ptr("land_surface_water__potential_evapotranspiration_depth_last_update")[0]
+    assert pet == pytest.approx(0.004, rel=1e-12)
+    m.set_value(INPUT_PET, np.array([np.nan]))  # the gage's own series again
+    m.update()
+    m.finalize()
+    gage = (prj.folder.parent / f"{prj.folder.name}-bmi" / "tifton.gage").read_text()
+    assert "/SNOW-TEST/PET/ET-POTENTIAL//1HOUR/INVENTED/" in gage
+
+
+def test_set_state_in_every_band(engine, sample):
+    """With snow, each elevation band keeps its own soil moisture stores; setting soil water sets them all."""
+    prj = _snowy(sample, engine, "hamon", datetime(1970, 1, 1, 1), 2)
+    m = _model(prj)
+    m.update()
+    m.set_value("soil_water__depth", np.array([0.1]))
+    state = m.windows[-1]["state"]
+    m.update()
+    m.finalize()
+    text = m.project.state_file(state).read_text()
+    assert text.count("Soil Storage: 100.0") == 2
