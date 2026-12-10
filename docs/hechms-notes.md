@@ -134,8 +134,10 @@ project the tests use from them.
   `<subbasin>-Band 1`, ...) and for the subbasin, area-weighted. The subbasin writes `SWE`, `LIQUID WATER`,
   `COLD CONTENT` (in, negative), `ATI-COLD`, `ATI-MELT` (DEGF-DAY), `SNOW COVERED AREA PERCENT`,
   `TEMPERATURE-AIR` (`PER-AVER`), and `PRECIP-LWASS`: the liquid water reaching the ground, rain on bare ground and
-  what drains from the pack. There is no separate melt series. Over Tifton's six months, `EXCESS-CANOPY` (what leaves
-  the canopy) less `PRECIP-LWASS` equalled the change in the subbasin's `SWE` (0.4 in, band 2's starting pack).
+  what drains from the pack. There is no separate melt series. `SWE` is the pack's frozen water only; `LIQUID WATER`
+  is held apart from it. In every hour of Tifton's six months with snow, `EXCESS-CANOPY` (what leaves the canopy) less
+  `PRECIP-LWASS` equalled the change in `SWE` plus `LIQUID WATER` to 1.8e-15 in; against `SWE` alone it was off by up
+  to 0.04 in in an hour (`scripts/bmi_check.py` checks it every update).
 - **What a state holds with snow.** Each band is a section of the subbasin's state (`Elevation Band: Band 1` ...
   `End Band: Band 1`) with its own canopy, surface and soil moisture accounting stores, and its pack:
   `Snow Pack: Temperature Index` with `Interception`, `Cold Content`, `Cold Content ATI`, `Liquid Water`,

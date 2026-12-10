@@ -57,6 +57,7 @@ after every update (`scripts/bmi_check.py`, `docs/restart-tests.md`):
 | River Bend | 365 daily | subbasins, reach and junction identical; reservoir outflow, elevation and storage within 5e-15 relative |
 | Tenk | 5 daily | flows identical or within 7e-15 m3 s-1; depths identical |
 | Castro | 7 hourly | identical but one baseflow, within 3e-18 m3 s-1 |
+| Tifton with snow (Hamon ET, or ET from a gage) | 90 daily, Jan-Mar 1970 | bit-identical until the pack melts, then within 3e-15 relative: snowpack, flows, stores and depths; air temperature and potential ET identical; the pack's balance closes every update to 7e-17 m |
 
 Outflow volumes agree to 3e-14 relative or better; the reference there is a difference of the unbroken run's
 cumulative volumes, which rounds. Inputs reach HEC-HMS exactly as set (`tests/test_bmi.py`): 10 mm on a gage over a
@@ -71,13 +72,14 @@ Restarts through HEC-HMS's saved states match an unbroken run exactly or to the 
 | Tenk | gridded rain (HRAP), ModClark, initial and constant loss, recession baseflow, Modified Puls, Lag; 4 subbasins, 5 reaches | 5 daily | flows within 2e-12 cfs (1e-15 relative); 94% bit-identical |
 | Castro | Snyder, initial and constant loss, recession baseflow, Muskingum, Modified Puls; 4 subbasins, 2 reaches | 7 hourly, through a flood | flows within 1e-16 cfs; 97% bit-identical |
 | River Bend | reservoir with a pump, deficit and constant loss, SCS unit hydrograph, Muskingum | 365 daily, 1951 | subbasins, reach and pump identical; reservoir outflow within 1e-11 cfs, elevation within 3e-13 ft; final state identical |
+| Tifton with snow (`scripts/snow_sample.py`) | temperature-index snow in two elevation bands, a temperature gage, Hamon ET; an invented winter | 180 daily, Jan-Jun 1970 | bit-identical through the snowpack's build-up; once it melts, SWE within 2e-15 in and flows within 3e-13 cfs (2e-16 relative); final state 2 lines differ by one bit |
 
 The only differences are single-bit ones in a few routing, recession-baseflow and reservoir states that HEC-HMS
 recomputes when it starts from a state, and they don't grow. One HEC-HMS defect turned up: a state saved with a
 reservoir pump that hasn't switched can't be read back; the wrapper drops the offending line, and the year's chain
 then matches (`docs/hechms-notes.md`). Every input a coupling would set was found and checked by experiment
-(`docs/hechms-notes.md`): precipitation gages, gage-driven sources and specified-flow diversions read from a DSS
-file the wrapper writes before each window, and subbasin states (soil, groundwater, canopy) set by editing the
+(`docs/hechms-notes.md`): precipitation, air temperature and ET gages, gage-driven sources and specified-flow
+diversions read from a DSS file the wrapper writes before each window, and subbasin states (soil, groundwater, canopy) set by editing the
 saved state file. A window that runs out of gage data or uses a storm method that scales to the run's length is not
 safe; the notes say which.
 
@@ -86,12 +88,14 @@ safe; the notes say which.
 The wrapper exposes the project as built (`docs/bmi.md`). It adds no elements and changes no methods; a coupling
 that needs a source, a diversion or a gage the project lacks builds it into the project first.
 
-- **Inputs** are the time series the run already reads: rain on each precipitation gage its met model uses, and the
-  flow on each flow gage its sources and specified diversions use, held constant over each update until set again.
+- **Inputs** are the time series the run already reads: rain, air temperature and potential ET on each gage its met
+  model uses, and the flow on each flow gage its sources and specified diversions use, held constant over each update
+  until set again. Air temperature drives temperature-index snowmelt and Hamon ET.
   Soil moisture accounting's stores (soil, groundwater layers, canopy, surface) can be set in the saved state.
 - **Outputs** are what the run writes: each element's flow and outflow volume; each subbasin's baseflow, direct
-  runoff, stores, and rain, losses, infiltration, ET, percolation and aquifer recharge over the update; reservoir
-  elevation and storage; diversion flows. All in SI.
+  runoff, stores, snowpack (water equivalent, liquid water, cold content, snow cover), air temperature, and rain,
+  losses, infiltration, ET, percolation, rain and snowmelt reaching the ground, and aquifer recharge over the update;
+  reservoir elevation and storage; diversion flows. All in SI, but temperature in degC.
 - **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.
   A window with an `ERROR` in HEC-HMS's log stops the model.
 

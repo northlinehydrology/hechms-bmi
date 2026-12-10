@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+Snow, air temperature and evapotranspiration, so a run can step through winters with its weather set through the BMI.
+
+- Inputs: air temperature on each temperature gage the met model's subbasins read (`atmosphere_bottom_air__temperature`,
+  degC; the met model's `Gage` air temperature method), and potential ET on each ET gage they read
+  (`land_surface_water__potential_evapotranspiration_volume_flux`, m s-1; its `Specified ET` method), held constant
+  over each update like rain and flow. Temperature drives temperature-index snowmelt and Hamon ET.
+- Outputs, where the run writes them: the subbasin's snowpack water equivalent, liquid water and cold content, snow
+  cover fraction, the liquid water reaching the ground (rain and snowmelt, HEC-HMS's `PRECIP-LWASS`), throughfall
+  from the canopy (`EXCESS-CANOPY`), and the air temperature (the update's mean, degC).
+- Setting a soil moisture accounting store in a subbasin with elevation bands sets it in every band, where HEC-HMS
+  keeps them with snow.
+- Restarts through temperature-index snow match an unbroken run: Tifton with snow in two bands, 180 daily windows,
+  bit-identical through the snowpack's build-up and within single bits once it melts, the pack's states included
+  (`docs/restart-tests.md`).
+- `scripts/snow_sample.py`: HEC's Tifton sample with temperature-index snow, a temperature gage and Hamon or
+  gage ET (with an invented winter), for the restart test, `scripts/bmi_check.py` and the tests.
+- How HEC-HMS 4.14 spells snow, elevation bands, gage air temperature, Hamon and gage ET in its files, and what a
+  state holds with snow, each by experiment (`docs/hechms-notes.md`).
+- Units: temperatures are converted from deg F or deg C; `%` is read as a fraction.
+
 ## 0.1.0 (2026-12-10)
 
 First version.

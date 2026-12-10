@@ -8,10 +8,11 @@ from the state HEC-HMS saved at the end of the window before.
 hechms-bmi is a general wrapper. Coupled basin studies are one use of it; anyone driving HEC-HMS from another
 program is another. So it exposes what the project already has, and it doesn't build anything for a particular use:
 
-- **Inputs are the time series the run already reads:** the precipitation gages its met model's subbasins use, and
-  the flow gages its sources (gage flow) and specified diversions use. Subbasin states can also be set.
-- **Outputs are what the run already writes:** element flows and volumes, subbasin stores and fluxes, reservoir
-  elevation and storage, diversion flows.
+- **Inputs are the time series the run already reads:** the precipitation, air temperature and evapotranspiration
+  gages its met model's subbasins use, and the flow gages its sources (gage flow) and specified diversions use.
+  Subbasin states can also be set.
+- **Outputs are what the run already writes:** element flows and volumes, subbasin stores and fluxes, the snowpack
+  where a subbasin has snow, reservoir elevation and storage, diversion flows.
 - **It adds no elements and changes no methods.** If a coupling needs a source where the project has none (a water
   user's return flow, say), or a gage per subbasin for a study's own rain, the user builds that into the project
   first, in HEC-HMS or by editing its files. `hechms_bmi.project` has helpers for editing HEC-HMS's files for any
@@ -72,6 +73,8 @@ All grids are points, at HEC-HMS's canvas coordinates (the basin's projection, f
 | reservoirs | reservoirs |
 | diversions | diversions |
 | precipitation gages | each precipitation gage the met model's subbasins read, at the mean of those subbasins' positions |
+| temperature gages | each air temperature gage the met model's subbasins read (its `Gage` air temperature method), placed the same way |
+| evapotranspiration gages | each ET gage the met model's subbasins read (its `Specified ET` method), placed the same way |
 | flow gages | each flow gage that sources and specified diversions read, at the mean of their positions |
 
 ## Outputs
@@ -99,13 +102,20 @@ Each is present if the run writes the HEC-HMS series it comes from. Values on el
 | `soil_water__evapotranspiration_depth` | subbasins | m | `ET-SOIL` |
 | `soil_water__percolation_depth` | subbasins | m | `PERC-SOIL` |
 | `aquifer_water__recharge_depth` | subbasins | m | `AQUIFER RECHARGE`: water percolating out of the lowest groundwater layer, which leaves HEC-HMS; the seam to a groundwater model |
+| `canopy_water__throughfall_depth` | subbasins | m | `EXCESS-CANOPY`: what leaves the canopy for the snowpack or the ground |
+| `snowpack__liquid-equivalent_depth` | subbasins | m | `SWE`, the snowpack's water equivalent (temperature-index snow), area-weighted over the subbasin's elevation bands. HEC-HMS's SWE is the pack's frozen water only: the water the pack holds is this plus its liquid water |
+| `snowpack_liquid_water__depth` | subbasins | m | `LIQUID WATER` held in the pack, apart from its SWE |
+| `snowpack__cold_content_liquid-equivalent_depth` | subbasins | m | `COLD CONTENT`, as HEC-HMS writes it: the water the pack's cold would freeze, negative |
+| `land_surface__snow_cover_area_fraction` | subbasins | 1 | `SNOW COVERED AREA PERCENT` / 100 |
+| `land_surface_water__rain_and_snowmelt_depth` | subbasins | m | `PRECIP-LWASS`: the liquid water reaching the ground, rain on bare ground and what drains from the pack (melt, and rain through it). HEC-HMS writes no separate melt series; over an update, throughfall less this is the change in the pack's SWE plus liquid water |
+| `land_surface_air__temperature` | subbasins | degC | `TEMPERATURE-AIR`, the mean over the last update of HEC-HMS's period averages |
 | `reservoir_water_surface__elevation` | reservoirs | m | `ELEVATION` |
 | `reservoir_water__volume` | reservoirs | m3 | `STORAGE` |
 | `diversion_water__volume_flow_rate` | diversions | m3 s-1 | `FLOW-DIVERSION`: what the diversion took |
 
-Flows and stores hold the value at the end of the last update. Depths are HEC-HMS's totals over the last update
-(`..._last_update`) and running totals since the first (the same name without the suffix). Before the first update,
-values are NaN and totals 0.
+Flows and stores hold the value at the end of the last update; air temperature, the update's mean. Depths are
+HEC-HMS's totals over the last update (`..._last_update`) and running totals since the first (the same name without
+the suffix). Before the first update, values are NaN and totals 0.
 
 ## Inputs
 
@@ -113,15 +123,32 @@ values are NaN and totals 0.
 |---|---|---|---|
 | `atmosphere_water__precipitation_leq-volume_flux` | precipitation gages | m s-1 | the gage's rain, constant over each following update; every subbasin reading the gage takes it as the met method says (its own gage, or a weight) |
 | `boundary_water__volume_flow_rate` | flow gages | m3 s-1 | the flow a source adds or a specified diversion takes, constant over each following update; HEC-HMS caps a diversion at its inflow (`diversion_water__volume_flow_rate` reports what it took) |
-| `soil_water__depth`, `groundwater_layer_1_water__depth`, `groundwater_layer_2_water__depth`, `canopy_water__depth`, `land_surface_depression_water__depth` | subbasins | m | written once into the saved state the next update starts from; can be set after the first update |
+| `atmosphere_bottom_air__temperature` | temperature gages | degC | the gage's air temperature, constant over each following update; it drives temperature-index snowmelt (rain or snow, melt, cold content) and the ET methods computed from temperature (Hamon) in every subbasin reading the gage |
+| `land_surface_water__potential_evapotranspiration_volume_flux` | evapotranspiration gages | m s-1 | the gage's potential ET, constant over each following update, for every subbasin reading it (`Specified ET`) |
+| `soil_water__depth`, `groundwater_layer_1_water__depth`, `groundwater_layer_2_water__depth`, `canopy_water__depth`, `land_surface_depression_water__depth` | subbasins | m | written once into the saved state the next update starts from; can be set after the first update. In a subbasin with elevation bands (temperature-index snow), each band keeps its own stores, and every band's is set to the value |
 
 A gage input holds until set again; NaN (the start) means the gage reads its own series. Values are written to DSS
-in double precision, so HEC-HMS takes exactly what was set.
+in double precision in the project's units (temperature in deg F for an English met model, deg C for a metric one), so
+HEC-HMS takes what was set: exactly for rain, flow and ET, and to the last bits of the deg F conversion for
+temperature. Temperature is the one value not in SI base units: degC.
 
-## Not in 0.1.0
+## Snow
 
-- Snow and temperature gages, evapotranspiration gages, reservoir release gages: the same pattern (a gage the run
-  reads), not yet tested.
+A subbasin with temperature-index snowmelt (`Begin Snow: Temperature Index` in the basin model, in elevation bands;
+`docs/hechms-notes.md`) steps like any other: its bands' packs (water equivalent, liquid water, cold content, both
+antecedent temperature indexes) are in the state HEC-HMS saves, and windows started from it match an unbroken run
+through accumulation and melt (`docs/restart-tests.md`). The temperature it melts by is the met model's air
+temperature: from a gage, it is an input.
+
+## Not supported yet
+
+- Gridded temperature-index snow (`Gridded Temperature Index`) and gridded air temperature or ET: not tested.
+- Air temperature from other met methods than `Gage`, and lapse rates between a gage and the bands (the snow
+  method's `Lapse Rate` and the met model's lapse rate methods; the sample uses none): not tested. The other energy
+  inputs (wind, radiation, dew point, pressure) are not inputs.
+- Setting the snowpack's state (water equivalent, cold content, liquid water): HEC-HMS keeps it per band in the saved
+  state, so it could be written there as soil water is; not built.
+- Reservoir release gages: the same pattern (a gage the run reads), not yet tested.
 - Gridded precipitation as an input (gridded runs step, and their outputs work; Tenk).
 - Setting states other than soil moisture accounting's stores.
 - HEC's Windows build.
