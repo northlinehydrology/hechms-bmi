@@ -5,6 +5,8 @@
 - A state set before the first update to what it reads (NaN: no state saved yet) changes nothing, and is taken as
   that instead of refused, so what `get_value` gives can be set back. Any other value is still refused until the
   first update.
+- CSDMS's BMI conformance tests (bmi-tester, every stage, with its unit checks; `tools/bmi_conformance.py`), and the
+  tests that run HEC-HMS, each night on HEC-HMS 4.14's Linux build from HEC's release, run natively on Linux.
 
 ## 0.2.2 (2026-12-11)
 
