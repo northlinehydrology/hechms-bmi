@@ -38,6 +38,24 @@ def hms_time(t: datetime) -> str:
     return f"{t.hour:02d}:{t.minute:02d}"
 
 
+def dss_time(t: datetime) -> str:
+    """HEC-DSS's time format, "01JAN1970 0100"."""
+    return f"{t.day:02d}{_MONTHS[t.month - 1][:3].upper()}{t.year} {t.hour:02d}{t.minute:02d}"
+
+
+_E_PARTS = {1: "1MIN", 2: "2MIN", 3: "3MIN", 4: "4MIN", 5: "5MIN", 6: "6MIN", 10: "10MIN", 12: "12MIN", 15: "15MIN",
+            20: "20MIN", 30: "30MIN", 60: "1HOUR", 120: "2HOUR", 180: "3HOUR", 240: "4HOUR", 360: "6HOUR",
+            480: "8HOUR", 720: "12HOUR", 1440: "1DAY"}
+
+
+def dss_interval(minutes: int) -> str:
+    """HEC-DSS's name for a regular interval (the pathname's E part)."""
+    try:
+        return _E_PARTS[int(minutes)]
+    except KeyError:
+        raise ValueError(f"HEC-DSS has no regular interval of {minutes} minutes") from None
+
+
 def parse_hms_datetime(date: str, time: str) -> datetime:
     d = datetime.strptime(date.strip(), "%d %B %Y")
     hh, mm = (int(x) for x in time.strip().split(":"))
@@ -136,6 +154,10 @@ class Project:
         if f is None:
             raise KeyError(f"no file for {kind}: {name}")
         return self.folder / f.replace("\\", "/")
+
+    @property
+    def gage_file(self) -> Path:
+        return self.folder / f"{self.name}.gage"
 
     @property
     def run_file(self) -> Path:

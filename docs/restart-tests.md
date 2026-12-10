@@ -58,7 +58,26 @@ in all four; that is the stitching's own addition. Tifton's precipitation and re
 - **A state HEC-HMS can't read back.** River Bend's second window aborted (`WARNING 15303`, no other message):
   HEC-HMS had saved the reservoir pump's last switch time as `null`. Dropping that line lets the window run
   (`Project.repair_state`). The line was dropped from 129 of the 364 states, and the chain still matched the
-  unbroken run, pump flow included, so nothing depended on it. Drafted for HEC in `docs/upstream-drafts.md`.
+  unbroken run, pump flow included, so nothing depended on it.
+
+## Through the BMI (Dec 10, 2026)
+
+The same samples stepped through `HecHmsBmi` (`scripts/bmi_check.py`): after every update, each output variable
+against the unbroken run at the same time. Flows and stores at the update's end; depths as the sum of HEC-HMS's
+incremental series over the update; outflow volumes as the difference of the unbroken run's cumulative volume.
+
+| Sample | Updates | Seconds per update | Result |
+|---|---|---|---|
+| Tifton | 180 daily | 3.6 | all 20 variables identical at every update, but outflow volume (5.7e-15 relative) |
+| River Bend | 365 daily | 5.2 | subbasins, reach and junction identical; reservoir outflow within 4.6e-14 m3 s-1, elevation within 3.2e-14 m, storage within 9.6e-9 m3 (5e-15 relative) |
+| Tenk | 5 daily | 6.1 | flows identical or within 7.1e-15 m3 s-1; every depth identical |
+| Castro | 7 hourly | 3.3 | all identical but one subbasin's baseflow (3.5e-18 m3 s-1) |
+
+The reservoir's differences are the single-bit ones the restart test found. The outflow volumes' (at most 3e-14
+relative) come from the reference: the unbroken run's volume over a day is the difference of two cumulative totals
+much larger than it, while HEC-HMS's own total in each window starts from 0. The Mac was heavily loaded during these
+runs (load average over 100), so the times are slow; `initialize` took 16 to 23 s (the JVM's start and the first two
+steps computed to find the run's outputs).
 
 ## Open questions
 

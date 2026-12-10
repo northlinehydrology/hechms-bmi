@@ -155,8 +155,10 @@ class Engine:
     def catalog(self, dss: str | os.PathLike) -> list[str]:
         return self.call("catalog", dss=str(Path(dss).resolve()))["paths"]
 
-    def read(self, dss: str | os.PathLike, paths: list[str]) -> dict[str, dict]:
-        return self.call("read", dss=str(Path(dss).resolve()), paths=list(paths))["series"]
+    def read(self, dss: str | os.PathLike, paths: list[str], start: str | None = None,
+             end: str | None = None) -> dict[str, dict]:
+        """Series by path; with ``start`` and ``end`` (HEC-DSS times, "01JAN1970 0100"), only that window."""
+        return self.call("read", dss=str(Path(dss).resolve()), paths=list(paths), start=start, end=end)["series"]
 
     def write(self, dss: str | os.PathLike, path: str, times: list[int], values: list[float | None],
               units: str, kind: str) -> None:

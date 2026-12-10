@@ -40,6 +40,13 @@ uv run pytest
 Tests that run HEC-HMS need it and HEC's samples (README, Tests). CI runs the tests that need neither, on Linux, macOS
 and Windows.
 
+## Releasing
+
+A release sets the version in `pyproject.toml`, `src/hechms_bmi/__init__.py` and `CITATION.cff`, gives
+`CHANGELOG.md` a heading `## <version> (<date>)`, and pushes a tag `v<version>`. The publish workflow checks the four
+agree, builds and checks the wheel on Linux, macOS and Windows, sends it to PyPI by trusted publishing, and makes a
+GitHub release from the changelog's section, which Zenodo archives with a DOI.
+
 ## Conduct
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hechms-bmi"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "HEC-HMS through the Basic Model Interface (BMI 2.0), stepped one window at a time through HEC-HMS's own saved states, in SI units"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,7 +14,7 @@ authors = [{ name = "Northline Hydrology", email = "info@northlinehydrology.com"
 dependencies = ["bmipy>=2.0", "numpy>=1.24"]
 keywords = ["hydrology", "HEC-HMS", "rainfall-runoff", "BMI", "Basic Model Interface", "model coupling"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Hydrology",
