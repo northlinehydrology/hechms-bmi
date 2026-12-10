@@ -51,7 +51,7 @@ after every update (`scripts/bmi_check.py`, `docs/restart-tests.md`):
 |---|---|---|
 | Tifton | 180 daily | every flow, store and depth identical at every update |
 | River Bend | 365 daily | subbasins, reach and junction identical; reservoir outflow, elevation and storage within 5e-15 relative |
-| Tenk | 5 daily | flows identical or within 7e-15 cfs; depths identical |
+| Tenk | 5 daily | flows identical or within 7e-15 m3 s-1; depths identical |
 | Castro | 7 hourly | identical but one baseflow, within 3e-18 m3 s-1 |
 
 Outflow volumes agree to 3e-14 relative or better; the reference there is a difference of the unbroken run's
