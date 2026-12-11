@@ -15,8 +15,7 @@ from hechms_bmi.project import Project, edit_file
 
 from conftest import HOME
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from snow_sample import make_snowy  # noqa: E402
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 RUN = "1970 simulation"
 
@@ -184,6 +183,12 @@ def test_set_state(sample):
 
 def _snowy(sample, engine, et: str, start: datetime, days: int) -> Project:
     """Tifton with temperature-index snow in two bands and an air temperature gage (scripts/snow_sample.py)."""
+    # Imported here, not at the top: the wheel's check runs these tests without scripts/, where they skip
+    # (no HEC-HMS), and the import at the top would stop the whole module from loading.
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    from snow_sample import make_snowy
+
     prj = sample("tifton")
     (prj.folder / prj.run(RUN)["DSS File"]).unlink(missing_ok=True)
     make_snowy(prj, engine, et=et)
