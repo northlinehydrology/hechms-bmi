@@ -72,6 +72,12 @@ incremental series over the update; outflow volumes as the difference of the unb
 | River Bend | 365 daily | 5.2 | subbasins, reach and junction identical; reservoir outflow within 4.6e-14 m3 s-1, elevation within 3.2e-14 m, storage within 9.6e-9 m3 (5e-15 relative) |
 | Tenk | 5 daily | 6.1 | flows identical or within 7.1e-15 m3 s-1; every depth identical |
 | Castro | 7 hourly | 3.3 | all identical but one subbasin's baseflow (3.5e-18 m3 s-1) |
+| Tifton with snow, Hamon ET (`tifton_snow`, 1 January to 1 April) | 90 daily | 3.6 | all 27 variables identical until the pack melts (2 March), then within 2.1e-15 relative: SWE within 5.6e-17 m, the pack's liquid water within 9e-19 m, cold content within 2.8e-17 m, outlet flow within 3.6e-15 m3 s-1; air temperature, snow cover and potential ET identical at every update |
+| Tifton with snow, ET from a gage (`tifton_snow_et_gage`, the same months) | 90 daily | 3.4 | within 3.0e-15 relative; SWE within 4.2e-17 m, outlet flow within 1.8e-15 m3 s-1; air temperature and potential ET identical |
+
+With snow, `bmi_check.py` also balances the pack every update: the change in its SWE plus its liquid water against
+throughfall less rain and snowmelt. It closes to 7.1e-17 m (Hamon) and 5.9e-17 m (gage ET). HEC-HMS's SWE alone
+leaves out the pack's liquid water: the first run of the check, on SWE alone, was off by up to 5.2 mm in a day.
 
 The reservoir's differences are the single-bit ones the restart test found. The outflow volumes' (at most 3e-14
 relative) come from the reference: the unbroken run's volume over a day is the difference of two cumulative totals
@@ -79,9 +85,36 @@ much larger than it, while HEC-HMS's own total in each window starts from 0. The
 runs (load average over 100), so the times are slow; `initialize` took 16 to 23 s (the JVM's start and the first two
 steps computed to find the run's outputs).
 
+## Snow (Dec 10, 2026)
+
+None of HEC's samples has snow, so `scripts/snow_sample.py` builds one from Tifton: temperature-index snowmelt in
+two elevation bands (60% of the area at 300 ft starting bare, 40% at 500 ft starting with 1 in of snow water
+equivalent), air temperature from a gage, and ET from Hamon (computed from that temperature) or from an ET gage. The
+temperature is invented: 18 F on 1 January, warming 0.3 F a day, with a 9 F daily swing, so Tifton's January and
+February rain builds a pack of about 6 in that melts through March. `scripts/restart_test.py tifton_snow
+tifton_snow_et_gage` runs the same chain of 180 daily windows as Tifton above, and also compares the met model's own
+DSS file (precipitation, reference ET, air temperature).
+
+| Case | Windows | Series | Snowpack | Flows | Final state |
+|---|---|---|---|---|---|
+| `tifton_snow` (Hamon ET) | 180 daily, Jan-Jun 1970 | 95 records (subbasin, each band, junction), 410,447 values, 83% bit-identical | SWE within 2.0e-15 in, liquid water within 8e-17 in, cold content within 1.3e-15 in, melt-rate ATI within 7e-14 F-day, cold-content ATI identical | within 2.6e-13 cfs (1.7e-16 of the peak) | 2 of 195 lines differ, each by one bit |
+| `tifton_snow_et_gage` (ET from a gage) | 180 daily, Jan-Jun 1970 | 95 records, 410,447 values, 87% bit-identical | SWE within 1.8e-15 in, liquid water within 1.4e-15 in, cold content within 1.8e-15 in, melt-rate ATI within 1.4e-14 F-day, cold-content ATI identical | within 1.1e-13 cfs (8e-17 of the peak) | identical (195 lines) |
+
+- **The snowpack carries across days.** Each band's pack is in the state HEC-HMS saves (`docs/hechms-notes.md`), and
+  windows started from it give the unbroken run through accumulation, mid-winter melt and the spring melt-out.
+- **Identical until the melt.** Every value of the first 60 windows (55 with gage ET), January and February with the
+  pack building, is bit-identical. From late February, as the pack melts, single-bit differences appear in band 2's
+  stores and pass to the flows; they don't grow (the worst flow difference in June is 1.4e-14 cfs). With Hamon ET the
+  final states differ in one groundwater storage and one baseflow residual, each in its last bit; with gage ET they
+  are identical.
+- **The met model's series are identical:** precipitation, reference ET, and the air temperature at every hour, and
+  its daily mean, maximum and minimum.
+- **ET from the gage reaches HEC-HMS exactly:** potential ET identical in every hour, as with Hamon.
+- **Cost.** 3.9 to 4.2 s a window; 99 to 142 s unbroken for six months, on a Mac under heavy load (load average 100
+  to 360).
+
 ## Open questions
 
-- Snow (temperature index), which none of HEC's samples has: its state and its temperature input.
 - Gridded rain set per window (Tenk reads HRAP grids from `hrap.dss`).
 - Whether HEC-HMS's fixed cost per compute can be cut (fewer output series; a Linux x86-64 machine).
 - HEC-HMS 4.14's Linux build, natively and in a container.

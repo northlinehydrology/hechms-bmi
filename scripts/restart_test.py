@@ -24,13 +24,16 @@ from pathlib import Path
 from hechms_bmi.engine import Engine
 from hechms_bmi.project import Project, find_block, from_hec_minutes, hec_minutes
 
+sys.path.insert(0, str(Path(__file__).parent))
+from snow_sample import make_snowy  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "work" / "samples" / "samples"
 OUT = ROOT / "work" / "restart"
 
 
 
-def castro_recording(prj: Project) -> None:
+def castro_recording(prj: Project, eng: Engine | None = None) -> None:
     """Castro with its recording gage alone: HEC's met spreads its two total-storm gages' depths over whatever
     period is computed, so a window would get the whole storm (docs/hechms-notes.md). Ends at 09:55, where the
     recording gage's data end."""
@@ -47,12 +50,24 @@ def castro_recording(prj: Project) -> None:
     prj.set_window("Current", a, a.replace(hour=9, minute=55))
 
 
-# case: sample folder, run, window length, preparation of the copied project
+def snow_hamon(prj: Project, eng: Engine) -> None:
+    """Tifton with temperature-index snow in two elevation bands, a temperature gage, and Hamon ET from it."""
+    make_snowy(prj, eng, et="hamon")
+
+
+def snow_et_gage(prj: Project, eng: Engine) -> None:
+    """Tifton with the same snow and temperature gage, and ET from an ET gage (Specified ET)."""
+    make_snowy(prj, eng, et="gage")
+
+
+# case: sample folder, run, window length, preparation of the copied project (given it and the session)
 CASES = {
     "tifton": ("tifton", "1970 simulation", timedelta(days=1), None),
     "river_bend": ("river_bend", "Minimum Facility + Pump", timedelta(days=1), None),
     "castro": ("castro", "Current", timedelta(hours=1), castro_recording),
     "tenk": ("tenk", "Jan 96 storm", timedelta(days=1), None),
+    "tifton_snow": ("tifton", "1970 simulation", timedelta(days=1), snow_hamon),
+    "tifton_snow_et_gage": ("tifton", "1970 simulation", timedelta(days=1), snow_et_gage),
 }
 
 
@@ -70,7 +85,7 @@ def condensed(paths: list[str]) -> list[str]:
     return sorted(out)
 
 
-def stage(case: str, variant: str) -> Project:
+def stage(case: str, variant: str, eng: Engine) -> Project:
     folder, run, _, prepare = CASES[case]
     d = OUT / case / variant
     shutil.rmtree(d, ignore_errors=True)
@@ -80,14 +95,14 @@ def stage(case: str, variant: str) -> Project:
     shutil.rmtree(d / "basinStates", ignore_errors=True)
     (d / "basinStates").mkdir()
     if prepare is not None:
-        prepare(prj)
+        prepare(prj, eng)
     return prj
 
 
 def run_case(eng: Engine, case: str) -> dict:
     _, run, step, _ = CASES[case]
     # unbroken, saving its state at the end
-    full = stage(case, "full")
+    full = stage(case, "full", eng)
     t_start, t_end, dt = full.window(run)
     full.set_states(run, None, "full_end", t_end, dss_file="full.dss")
     t0 = time.time()
@@ -97,7 +112,7 @@ def run_case(eng: Engine, case: str) -> dict:
     ref = eng.read(full.folder / "full.dss", paths)
 
     # windows
-    win = stage(case, "windows")
+    win = stage(case, "windows", eng)
     edges = [t_start]
     while edges[-1] < t_end:
         edges.append(min(edges[-1] + step, t_end))
@@ -162,6 +177,23 @@ def run_case(eng: Engine, case: str) -> dict:
                      "sum_ref": total_ref, "sum_windows": total_win,
                      "sum_rel": abs(total_win - total_ref) / abs(total_ref) if total_ref else 0.0})
 
+    # the met model's own DSS file (precipitation, reference ET, air temperature for subbasins on gage methods):
+    # every window writes its times into the same file, so its final contents are compared with the unbroken run's
+    met_rows = []
+    met_name = full.met_file(run).with_suffix(".dss").name
+    if (full.folder / met_name).exists() and (win.folder / met_name).exists():
+        mp = [p for p in condensed(eng.catalog(full.folder / met_name)) if "CUM" not in p.split("/")[3]]
+        ma, mb = eng.read(full.folder / met_name, mp), eng.read(win.folder / met_name, mp)
+        for p in mp:
+            if p not in ma:
+                continue
+            ra = dict(zip(ma[p]["times"], ma[p]["values"]))
+            rb = dict(zip(mb.get(p, {"times": [], "values": []})["times"], mb.get(p, {"values": []})["values"]))
+            common = [t for t in ra if t in rb and ra[t] is not None and rb[t] is not None]
+            diffs = [abs(ra[t] - rb[t]) for t in common]
+            met_rows.append({"path": p, "units": ma[p]["units"], "n": len(common), "missing": len(ra) - len(common),
+                             "identical": sum(d == 0 for d in diffs), "max_abs": max(diffs, default=0.0)})
+
     # window by window: the worst difference in any flow, and in any storage, within each window
     per_window = []
     for k, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
@@ -200,7 +232,8 @@ def run_case(eng: Engine, case: str) -> dict:
     rep = {"case": case, "run": run, "start": str(t_start), "end": str(t_end), "step_minutes": dt,
            "window": str(step), "windows": len(edges) - 1, "full_seconds": full_seconds,
            "window_seconds_mean": sum(seconds) / len(seconds), "window_seconds_total": sum(seconds),
-           "warnings": warnings[:20], "n_warnings": len(warnings), "series": rows, "per_window": per_window,
+           "warnings": warnings[:20], "n_warnings": len(warnings), "series": rows, "met_series": met_rows,
+           "per_window": per_window,
            "state_lines_differing": state_rows, "state_lines": len(a_state),
            "state_lines_repaired": repaired}
     (OUT / case / "report.json").write_text(json.dumps(rep, indent=1))
@@ -221,6 +254,9 @@ def show(rep: dict) -> None:
             continue
         print(f"{r['path'][:58]:58s} {r['n']:5d} {r['identical']:5d} {r['max_abs']:11.4g} "
               f"{r['max_rel_of_scale']:9.2e} {r['sum_rel']:9.2e}  {r['units']}")
+    for r in rep.get("met_series", []):
+        print(f"{('met ' + r['path'])[:58]:58s} {r['n']:5d} {r['identical']:5d} {r['max_abs']:11.4g} "
+              f"{'':9s} {'':9s}  {r['units']} ({r['missing']} missing)")
     pw = rep["per_window"]
     show_k = pw if len(pw) <= 12 else pw[:6] + pw[-3:]
     print(f"{'window':>6s} {'start':19s} {'max |dQ|':>10s} {'at':14s} {'max |dS|':>10s} {'at':14s}")

@@ -26,18 +26,29 @@ from hechms_bmi.engine import Engine
 from hechms_bmi.project import Project, hec_minutes
 
 sys.path.insert(0, str(Path(__file__).parent))
-from restart_test import castro_recording  # noqa: E402
+from restart_test import castro_recording, snow_et_gage, snow_hamon  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "work" / "samples" / "samples"
 OUT = ROOT / "work" / "bmi_check"
 HOME = ROOT / "work" / "hms" / "HEC-HMS-4.14.app"
 
+def snow_season(prepare):
+    """The snow case over Tifton's invented winter only, 1 January to 1 April 1970: accumulation and melt."""
+    def prep(prj: Project, eng: Engine) -> None:
+        prepare(prj, eng)
+        a, _, _ = prj.window("1970 simulation")
+        prj.set_window("1970 simulation", a, a.replace(month=4))
+    return prep
+
+
 CASES = {
     "tifton": ("tifton", "1970 simulation", timedelta(days=1), None),
     "river_bend": ("river_bend", "Minimum Facility + Pump", timedelta(days=1), None),
     "castro": ("castro", "Current", timedelta(hours=1), castro_recording),
     "tenk": ("tenk", "Jan 96 storm", timedelta(days=1), None),
+    "tifton_snow": ("tifton", "1970 simulation", timedelta(days=1), snow_season(snow_hamon)),
+    "tifton_snow_et_gage": ("tifton", "1970 simulation", timedelta(days=1), snow_season(snow_et_gage)),
 }
 
 
@@ -55,7 +66,8 @@ def check(case: str) -> dict:
     prj = Project.find(src)
     (src / prj.run(run)["DSS File"]).unlink(missing_ok=True)
     if prepare:
-        prepare(prj)
+        with Engine(HOME) as eng:
+            prepare(prj, eng)
     one = out / "unbroken"
     shutil.copytree(src, one)
     unbroken = Project.find(one)
@@ -78,17 +90,36 @@ def check(case: str) -> dict:
 
     worst: dict[str, dict] = {}
     t0 = hec_minutes(m.start_datetime)
+    # the snowpack's balance over each update, where the run has snow: the change in the water it holds (HEC-HMS's
+    # SWE, its frozen water, and its liquid water) against what came in from the canopy less what left for the ground
+    pack = all(n in m.get_output_var_names() for n in (
+        "snowpack__liquid-equivalent_depth", "snowpack_liquid_water__depth", "canopy_water__throughfall_depth",
+        "land_surface_water__rain_and_snowmelt_depth"))
+    swe0, balance = None, {"max_abs_m": 0.0, "at": None, "updates": 0}
     t = time.time()
     while m.get_current_time() < m.get_end_time():
         m.update()
+        if pack:
+            swe = m.get_value_ptr("snowpack__liquid-equivalent_depth") + m.get_value_ptr("snowpack_liquid_water__depth")
+            if swe0 is not None:
+                r = (swe - swe0) - (m.get_value_ptr("canopy_water__throughfall_depth_last_update")
+                                    - m.get_value_ptr("land_surface_water__rain_and_snowmelt_depth_last_update"))
+                balance["updates"] += 1
+                if np.max(np.abs(r)) > balance["max_abs_m"]:
+                    balance["max_abs_m"] = float(np.max(np.abs(r)))
+                    balance["at"] = str(m.start_datetime + timedelta(seconds=m.get_current_time()))
+            swe0 = swe
         t1 = hec_minutes(m.start_datetime + timedelta(seconds=m.get_current_time()))
         for name, where in m._where.items():
             how = _RESULTS[where[0][1].param][2]
-            got = m.get_value_ptr(name + ("" if how == "end" else LAST_UPDATE))
+            got = m.get_value_ptr(name + ("" if how in ("end", "mean") else LAST_UPDATE))
             for i, s in where:
                 r = ref[s.path]
                 if how == "end":
-                    want = r[t1] * s.factor
+                    want = r[t1] * s.factor + s.offset
+                elif how == "mean":
+                    vals = [v for k, v in r.items() if t0 < k <= t1 and v is not None]
+                    want = sum(vals) / len(vals) * s.factor + s.offset
                 elif how == "sum":
                     want = sum(v for k, v in r.items() if t0 < k <= t1 and v is not None) * s.factor
                 else:
@@ -109,10 +140,13 @@ def check(case: str) -> dict:
         w["relative"] = w["max_abs"] / w["scale"] if w["scale"] else 0.0
     rep = {"case": case, "run": run, "updates": n, "init_seconds": round(init_s, 1),
            "unbroken_seconds": round(full_s, 1), "update_seconds_mean": round(steps_s / n, 2),
-           "variables": worst}
+           "variables": worst, "snowpack_balance": balance if pack else None}
     (out / "report.json").write_text(json.dumps(rep, indent=1))
     print(f"== {case}: {n} updates, {rep['update_seconds_mean']} s each (unbroken {rep['unbroken_seconds']} s, "
           f"initialize {rep['init_seconds']} s)")
+    if pack:
+        print(f"  snowpack balance over {balance['updates']} updates: worst {balance['max_abs_m']:.3g} m "
+              f"(change in SWE and liquid water against throughfall less rain and snowmelt) at {balance['at']}")
     for k, w in sorted(worst.items()):
         print(f"  {k:70s} {w['identical']:5d}/{w['n']:<5d} identical  max {w['max_abs']:.3g}  rel {w['relative']:.2g}")
     return rep

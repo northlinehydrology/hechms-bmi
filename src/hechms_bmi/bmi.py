@@ -6,7 +6,8 @@ HEC-HMS saved at the end of the window before and saving one at t (docs/restart-
 unbroken one).
 
 The wrapper exposes the project as it is built. Its inputs are the time series the run already reads: the
-precipitation gages its met model uses, and the flow gages its sources and diversions use. It adds no elements and
+precipitation, air temperature and evapotranspiration gages its met model uses, and the flow gages its sources and
+diversions use. It adds no elements and
 changes no methods. In its working copy it changes only what stepping needs: the run's window, its saved states,
 the DSS file results go to, and, once an input is set, where that gage's series is read from.
 """
@@ -32,13 +33,20 @@ from .project import (Project, blocks, dss_interval, dss_time, edit_file, find_b
 LAST_UPDATE = "_last_update"
 INPUT_RAIN = "atmosphere_water__precipitation_leq-volume_flux"
 INPUT_FLOW = "boundary_water__volume_flow_rate"
+INPUT_TEMP = "atmosphere_bottom_air__temperature"
+INPUT_PET = "land_surface_water__potential_evapotranspiration_volume_flux"
+# gage kind -> (input variable, its units, the gage type HEC-HMS gives it in the gage file)
+GAGE_INPUTS = {"precipitation": (INPUT_RAIN, "m s-1", "precipitation"), "flow": (INPUT_FLOW, "m3 s-1", "flow"),
+               "temperature": (INPUT_TEMP, "degC", "temperature"),
+               "evapotranspiration": (INPUT_PET, "m s-1", "evapotranspiration")}
 ELEMENTS = ("Subbasin", "Reach", "Junction", "Reservoir", "Source", "Sink", "Diversion")
 MARKER = ".hechms-bmi"
 RUN_DSS = "bmi_window.dss"
 INPUT_DSS = "bmi_inputs.dss"
 
 # HEC-HMS result parameter -> (variable, grid, how): "end" the value at the window's end, "sum" the window's total
-# (a running total and a _last_update total), "volume" HEC-HMS's cumulative volume, which restarts at 0 each window
+# (a running total and a _last_update total), "volume" HEC-HMS's cumulative volume, which restarts at 0 each window,
+# "mean" the mean of the window's period averages
 _RESULTS = {
     "FLOW": ("element_water__volume_flow_rate", "elements", "end"),
     "FLOW-CUMULATIVE": ("element_water__flow_volume", "elements", "volume"),
@@ -60,6 +68,14 @@ _RESULTS = {
     "ET-SOIL": ("soil_water__evapotranspiration_depth", "subbasins", "sum"),
     "PERC-SOIL": ("soil_water__percolation_depth", "subbasins", "sum"),
     "AQUIFER RECHARGE": ("aquifer_water__recharge_depth", "subbasins", "sum"),
+    "EXCESS-CANOPY": ("canopy_water__throughfall_depth", "subbasins", "sum"),
+    # temperature-index snowmelt (HEC-HMS writes the subbasin's, area-weighted over its elevation bands)
+    "SWE": ("snowpack__liquid-equivalent_depth", "subbasins", "end"),
+    "LIQUID WATER": ("snowpack_liquid_water__depth", "subbasins", "end"),
+    "COLD CONTENT": ("snowpack__cold_content_liquid-equivalent_depth", "subbasins", "end"),
+    "SNOW COVERED AREA PERCENT": ("land_surface__snow_cover_area_fraction", "subbasins", "end"),
+    "PRECIP-LWASS": ("land_surface_water__rain_and_snowmelt_depth", "subbasins", "sum"),
+    "TEMPERATURE-AIR": ("land_surface_air__temperature", "subbasins", "mean"),
     "ELEVATION": ("reservoir_water_surface__elevation", "reservoirs", "end"),
     "STORAGE": ("reservoir_water__volume", "reservoirs", "end"),
     "FLOW-DIVERSION": ("diversion_water__volume_flow_rate", "diversions", "end"),
@@ -75,13 +91,20 @@ _STATES = {
 # HEC-DSS units -> SI
 _SI = {"IN": 0.0254, "MM": 0.001, "CM": 0.01, "FT": 0.3048, "M": 1.0,
        "CFS": 0.028316846592, "CMS": 1.0, "M3/S": 1.0,
-       "AC-FT": 1233.48183754752, "1000 M3": 1000.0, "THOU M3": 1000.0, "M3": 1.0}
+       "AC-FT": 1233.48183754752, "1000 M3": 1000.0, "THOU M3": 1000.0, "M3": 1.0, "%": 0.01}
+# temperatures -> degC: (factor, offset)
+_DEG = {"DEG F": (5.0 / 9.0, -32.0 * 5.0 / 9.0), "DEG C": (1.0, 0.0), "F": (5.0 / 9.0, -32.0 * 5.0 / 9.0),
+        "C": (1.0, 0.0)}
 _STORM = re.compile(r"storm", re.I)
 
 
-def _si(units: str) -> float:
+def _si(units: str) -> tuple[float, float]:
+    """(factor, offset) taking a value in HEC-DSS's units to SI (degC for temperatures)."""
+    u = units.strip().upper()
+    if u in _DEG:
+        return _DEG[u]
     try:
-        return _SI[units.strip().upper()]
+        return _SI[u], 0.0
     except KeyError:
         raise ValueError(f"HEC-DSS units {units!r} are not known to hechms-bmi") from None
 
@@ -94,6 +117,20 @@ def _condensed(path: str) -> str:
     parts = path.split("/")
     parts[4] = ""
     return "/".join(parts)
+
+
+def _bands(lines: list[str], lo: int, hi: int) -> list[tuple[int, int]]:
+    """A subbasin's saved state, as line ranges: one per elevation band where it has them (temperature-index snow,
+    whose bands each keep their own canopy, surface and soil moisture accounting stores), else the whole block."""
+    out, start = [], None
+    for j in range(lo, hi):
+        t = lines[j].strip()
+        if t.startswith("Elevation Band:"):
+            start = j
+        elif t.startswith("End Band:") and start is not None:
+            out.append((start, j))
+            start = None
+    return out or [(lo, hi)]
 
 
 @dataclass
@@ -117,12 +154,13 @@ class _Series:
     param: str
     element: str
     factor: float  # to SI
+    offset: float = 0.0  # to SI, after the factor (temperatures)
 
 
 @dataclass
 class _Gage:
     name: str
-    kind: str       # "precipitation" or "flow"
+    kind: str       # "precipitation", "flow", "temperature" or "evapotranspiration"
     original: dict  # the gage's own Data Source Type, Filename and Pathname
     readers: list[str]
     now: dict | None = None  # what the working copy's gage file says now (None: its own)
@@ -257,23 +295,35 @@ class HecHmsBmi(Bmi):
         self._xy = {name: (x, y) for _, name, x, y in self._elements}
 
     def _read_gages(self) -> None:
-        """The precipitation gages the met model's subbasins read, and the flow gages sources and diversions read."""
+        """The gages the met model's subbasins read (precipitation; air temperature, with the met model's "Gage"
+        method; evapotranspiration, with its "Specified ET" method), and the flow gages sources and diversions read.
+        Each is a gage of the matching type in the gage file (docs/hechms-notes.md)."""
         gage_file = self.project.gage_file
         glines = _lines(gage_file) if gage_file.exists() else []
         defined = {b.name: b for b in blocks(glines) if b.kind == "Gage"}
         mlines = _lines(self._met)
-        rain: dict[str, list[str]] = {}
+        top = find_block(mlines, "Meteorology")
+        methods = {"temperature": (get_prop(mlines, top, "Air Temperature Method") or "").lower() == "gage",
+                   "evapotranspiration": (get_prop(mlines, top, "Evapotranspiration Method") or "").lower()
+                   == "specified et"}
+        # the key each subbasin names its gage with, inside the met model's subbasin block
+        keys = {"precipitation": "Gage:", "temperature": "Temperature Gage Name:", "evapotranspiration": "ET Gage:"}
+        read: dict[str, dict[str, list[str]]] = {k: {} for k in keys}
         for b in blocks(mlines):
             if b.kind != "Subbasin":
                 continue
             for ln in mlines[b.start + 1: b.end]:
-                if ln.strip().startswith("Gage:"):
+                for kind, key in keys.items():
+                    if not ln.strip().startswith(key) or not methods.get(kind, True):
+                        continue
                     g = ln.split(":", 1)[1].strip()
                     gb = defined.get(g)
-                    if gb is not None and (get_prop(glines, gb, "Gage Type") or "").lower() == "precipitation":
-                        rain.setdefault(g, []).append(b.name)
-        self._gages: dict[str, list[_Gage]] = {"precipitation": [], "flow": []}
-        for kind, found in (("precipitation", rain), ("flow", self._flow_readers)):
+                    if gb is not None and (get_prop(glines, gb, "Gage Type") or "").lower() == GAGE_INPUTS[kind][2]:
+                        read[kind].setdefault(g, []).append(b.name)
+        self._gages: dict[str, list[_Gage]] = {k: [] for k in GAGE_INPUTS}
+        for kind, found in (("precipitation", read["precipitation"]), ("flow", self._flow_readers),
+                            ("temperature", read["temperature"]),
+                            ("evapotranspiration", read["evapotranspiration"])):
             for g, readers in found.items():
                 if g not in defined:
                     raise KeyError(f"gage {g!r} is used but not defined in {gage_file.name}")
@@ -316,12 +366,15 @@ class HecHmsBmi(Bmi):
                     continue
                 if which == "met" and not parts[6].upper().startswith("MET:"):
                     continue
+                if which == "met" and any(s.dss == "run" and s.param == parts[3] and s.element == parts[2]
+                                          for s in out):
+                    continue  # the run's own (air temperature, with snow, is in both)
                 seen.add(c)
                 out.append(_Series(which, c, parts[3], parts[2], 0.0))
             got = self.engine.read(f, [s.path for s in out if s.dss == which]) if seen else {}
             for s in out:
                 if s.dss == which and s.path in got:
-                    s.factor = _si(got[s.path]["units"])
+                    s.factor, s.offset = _si(got[s.path]["units"])
             # a series HEC-HMS writes once, at the start, isn't computed (canopy storage with no canopy method)
             out = [s for s in out if s.dss != which or len(got.get(s.path, {}).get("values", [])) > 1]
         (self.project.folder / "bmi_probe.dss").unlink(missing_ok=True)
@@ -352,14 +405,14 @@ class HecHmsBmi(Bmi):
             g = grid(key, ids, [self._xy[i] for i in ids])
             n = len(ids)
             if name not in self._vars:
-                if how == "end":
+                if how in ("end", "mean"):
                     self._vars[name] = _Var(g, self._units(s.param), np.full(n, np.nan))
                 else:
                     u = "m3" if how == "volume" else "m"
                     self._vars[name] = _Var(g, u, np.zeros(n))
                     self._vars[name + LAST_UPDATE] = _Var(g, u, np.zeros(n))
             self._where.setdefault(name, []).append((ids.index(s.element), s))
-        for kind, var in (("precipitation", INPUT_RAIN), ("flow", INPUT_FLOW)):
+        for kind, (var, units, _) in GAGE_INPUTS.items():
             gages = self._gages[kind]
             if not gages:
                 continue
@@ -369,8 +422,8 @@ class HecHmsBmi(Bmi):
                 xy.append((float(np.mean([p[0] for p in pts])) if pts else math.nan,
                            float(np.mean([p[1] for p in pts])) if pts else math.nan))
             g = grid(f"{kind} gages", [gg.name for gg in gages], xy)
-            self._vars[var] = _Var(g, "m s-1" if kind == "precipitation" else "m3 s-1", np.full(len(gages), np.nan))
-        self._inputs = tuple(n for n in (INPUT_RAIN, INPUT_FLOW) if n in self._vars) + tuple(
+            self._vars[var] = _Var(g, units, np.full(len(gages), np.nan))
+        self._inputs = tuple(v for v, _, _ in GAGE_INPUTS.values() if v in self._vars) + tuple(
             n for n in _STATES if n in self._vars)
 
     @staticmethod
@@ -379,6 +432,10 @@ class HecHmsBmi(Bmi):
             return "m3 s-1"
         if param == "STORAGE":
             return "m3"
+        if param == "TEMPERATURE-AIR":
+            return "degC"
+        if param == "SNOW COVERED AREA PERCENT":
+            return "1"
         return "m"
 
     # ------------------------------------------------------------------- time
@@ -426,7 +483,8 @@ class HecHmsBmi(Bmi):
         """Each set gage as a constant series over the window, in bmi_inputs.dss; unset ones read their own."""
         dt = timedelta(minutes=self._interval)
         e = dss_interval(self._interval)
-        for kind, var in (("precipitation", INPUT_RAIN), ("flow", INPUT_FLOW)):
+        n = int((end - start) / dt)
+        for kind, (var, _, _) in GAGE_INPUTS.items():
             if var not in self._vars:
                 continue
             for gg, q in zip(self._gages[kind], self._vars[var].value):
@@ -434,18 +492,26 @@ class HecHmsBmi(Bmi):
                     self._point(gg, None)
                     continue
                 label = re.sub(r"[/\\]", "_", gg.name).upper()
-                if kind == "precipitation":
+                if kind in ("precipitation", "evapotranspiration"):  # a depth over each step, as HEC-HMS's PER-CUM
                     metric = self._met_units == "metric"
                     units, f = ("MM", 0.001) if metric else ("IN", 0.0254)
-                    path = f"/BMI/{label}/PRECIP-INC//{e}/INPUT/"
-                    times = [start + dt * i for i in range(0, int((end - start) / dt) + 2)]
+                    c = "PRECIP-INC" if kind == "precipitation" else "ET-POTENTIAL"
+                    path = f"/BMI/{label}/{c}//{e}/INPUT/"
+                    times = [start + dt * i for i in range(0, n + 2)]
                     vals = [q * self._interval * 60 / f] * len(times)
                     kind_dss = "PER-CUM"
+                elif kind == "temperature":  # instantaneous, from the step before the window to the one after
+                    metric = self._met_units == "metric"
+                    units, v = ("DEG C", q) if metric else ("DEG F", q * 9.0 / 5.0 + 32.0)
+                    path = f"/BMI/{label}/TEMPERATURE//{e}/INPUT/"
+                    times = [start + dt * i for i in range(-1, n + 2)]
+                    vals = [v] * len(times)
+                    kind_dss = "INST-VAL"
                 else:
                     metric = self._basin_units == "metric"
                     units, f = ("CMS", 1.0) if metric else ("CFS", 0.028316846592)
                     path = f"/BMI/{label}/FLOW//{e}/INPUT/"
-                    times = [start + dt * i for i in range(-1, int((end - start) / dt) + 2)]
+                    times = [start + dt * i for i in range(-1, n + 2)]
                     vals = [q / f] * len(times)
                     kind_dss = "INST-VAL"
                 self.engine.write(self.project.folder / INPUT_DSS, path, [hec_minutes(t) for t in times], vals,
@@ -473,11 +539,12 @@ class HecHmsBmi(Bmi):
         for (var, i), mm in self._pending.items():
             key, nth = _STATES[var]
             b = find_block(lines, "Subbasin", ids[i])
-            hits = [j for j in range(b.start + 1, b.end) if lines[j].strip().startswith(key + ":")]
-            if len(hits) <= nth:
-                raise KeyError(f"subbasin {ids[i]!r}'s saved state has no {key!r} #{nth + 1}")
-            j = hits[nth]
-            lines[j] = lines[j][: lines[j].index(key)] + f"{key}: {mm!r}"
+            for lo, hi in _bands(lines, b.start + 1, b.end):
+                hits = [j for j in range(lo, hi) if lines[j].strip().startswith(key + ":")]
+                if len(hits) <= nth:
+                    raise KeyError(f"subbasin {ids[i]!r}'s saved state has no {key!r} #{nth + 1}")
+                j = hits[nth]
+                lines[j] = lines[j][: lines[j].index(key)] + f"{key}: {mm!r}"
         with open(path, "w", newline="") as fh:
             fh.write(nl.join(lines) + nl)
         self._pending.clear()
@@ -494,7 +561,7 @@ class HecHmsBmi(Bmi):
         for name, where in self._where.items():
             _, _, how = _RESULTS[where[0][1].param]
             var = self._vars[name]
-            if how != "end":
+            if how in ("sum", "volume"):
                 last = self._vars[name + LAST_UPDATE].value
                 last[:] = 0.0
             for i, s in where:
@@ -507,6 +574,12 @@ class HecHmsBmi(Bmi):
                     last[i] = total
                     var.value[i] += total
                     continue
+                if how == "mean":  # period averages, each labelled at its period's end
+                    vals = [v for t, v in pts if t > t0 and v is not None]
+                    if not vals:
+                        raise RuntimeError(f"HEC-HMS wrote no value of {s.path} in the window ending {end}")
+                    var.value[i] = sum(vals) / len(vals) * s.factor + s.offset
+                    continue
                 at_end = [v for t, v in pts if t == t1]
                 if not at_end or at_end[0] is None:
                     raise RuntimeError(f"HEC-HMS wrote no value of {s.path} at {end}")
@@ -514,7 +587,7 @@ class HecHmsBmi(Bmi):
                     last[i] = at_end[0] * s.factor
                     var.value[i] += last[i]
                 else:
-                    var.value[i] = at_end[0] * s.factor
+                    var.value[i] = at_end[0] * s.factor + s.offset
 
     def get_current_time(self) -> float:
         return self._t
@@ -613,9 +686,15 @@ class HecHmsBmi(Bmi):
         - ``boundary_water__volume_flow_rate`` (m3 s-1), on the flow gages that sources (gage flow) and specified
           diversions read: the flow, held the same way. HEC-HMS caps a diversion at the element's inflow;
           ``diversion_water__volume_flow_rate`` gives what it took.
+        - ``atmosphere_bottom_air__temperature`` (degC), on the temperature gages the met model's subbasins read
+          (its "Gage" air temperature method): the air temperature, held the same way. It drives temperature-index
+          snowmelt and the ET methods computed from temperature (Hamon).
+        - ``land_surface_water__potential_evapotranspiration_volume_flux`` (m s-1, at least 0), on the ET gages the
+          met model's subbasins read (its "Specified ET" method): the potential ET, held the same way.
         - Subbasin states (``soil_water__depth``, ``groundwater_layer_1_water__depth``, ``..._layer_2_...``,
           ``canopy_water__depth``, ``land_surface_depression_water__depth``; m, at least 0): written into the saved
-          state the next update starts from, once. They can be set after the first update.
+          state the next update starts from, once. They can be set after the first update. In a subbasin with
+          elevation bands (temperature-index snow), every band's store is set to the value.
         """
         self._check_open()
         if name not in self._inputs:
@@ -623,11 +702,13 @@ class HecHmsBmi(Bmi):
         inds = np.atleast_1d(np.asarray(inds, dtype=int))
         src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
         var = self._vars[name]
-        if name in (INPUT_RAIN, INPUT_FLOW):
+        if name in (INPUT_RAIN, INPUT_FLOW, INPUT_TEMP, INPUT_PET):
             if np.any(~np.isnan(src) & ~np.isfinite(src)):
                 raise ValueError(f"{name}: values must be finite, or NaN for the gage's own")
-            if name == INPUT_RAIN and np.any(src < 0):
-                raise ValueError(f"{name}: rain must be at least 0 (NaN for the gage's own)")
+            if name in (INPUT_RAIN, INPUT_PET) and np.any(src < 0):
+                raise ValueError(f"{name}: must be at least 0 (NaN for the gage's own)")
+            if name == INPUT_TEMP and np.any(src < -273.15):
+                raise ValueError(f"{name}: below absolute zero")
             var.value[inds] = src
             return
         if self._state is None:
