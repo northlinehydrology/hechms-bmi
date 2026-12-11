@@ -6,6 +6,9 @@ and Linux x86-64, each with its own Java runtime. Its documented scripting runs 
 wrapper starts it once and keeps it: ``jython/session.py`` takes commands on stdin (open a project, compute a run,
 close it; read and write DSS records with HEC's Java DSS library) and answers on stdout.
 
+HEC-DSS's native library prints to the same stdout through its own C buffer, which it flushes wherever the buffer
+fills, so an answer can start in the middle of one of its lines: the engine looks for ``MARK`` anywhere.
+
 ``path`` is HEC-HMS's install: the ``HEC-HMS-4.x.app`` bundle on macOS, or the folder holding ``hms.jar``,
 ``jre/`` and ``lib/`` on Linux.
 """
@@ -46,6 +49,15 @@ def _layout(path: Path) -> dict:
                 "env": {"GDAL_DATA": str(b / "gdal" / "gdal-data"), "PROJ_LIB": str(b / "gdal" / "proj"),
                         "LD_LIBRARY_PATH": f"{b}:{b / 'gdal'}:{b / 'javaHeclib'}"}}
     raise FileNotFoundError(f"no HEC-HMS at {path}: give the HEC-HMS-4.x.app bundle or the Linux folder with hms.jar")
+
+
+def split_reply(line: str) -> tuple[str, dict | None]:
+    """A line of the session's stdout: (HEC-HMS's own text on it, the session's answer or None). The answer can follow
+    text HEC-DSS's C library left without a newline."""
+    i = line.find(MARK)
+    if i < 0:
+        return line, None
+    return line[:i], json.loads(line[i + len(MARK):])
 
 
 class Engine:
@@ -103,9 +115,11 @@ class Engine:
     def _read(self) -> dict:
         assert self._proc is not None and self._proc.stdout is not None
         for line in self._proc.stdout:
-            if line.startswith(MARK):
-                return json.loads(line[len(MARK):])
-            self._tail.append(line.rstrip())
+            text, res = split_reply(line)
+            if text.strip():
+                self._tail.append(text.rstrip())
+            if res is not None:
+                return res
         code = self._proc.wait()
         self._proc = None
         raise EngineError(f"HEC-HMS exited ({code}):\n" + "\n".join(self._tail))
