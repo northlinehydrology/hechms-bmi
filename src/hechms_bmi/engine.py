@@ -6,6 +6,11 @@ and Linux x86-64, each with its own Java runtime. Its documented scripting runs 
 wrapper starts it once and keeps it: ``jython/session.py`` takes commands on stdin (open a project, compute a run,
 close it; read and write DSS records with HEC's Java DSS library) and answers on stdout.
 
+Commands and answers are short JSON lines; a series' times and values go through a binary file in the session's own
+temporary folder instead (``pack``/``unpack``), so a long series is never one huge line on a pipe or one huge string
+in the JVM. HEC-DSS's native library prints to the same stdout through its own C buffer, which it flushes wherever
+the buffer fills, so an answer can start in the middle of one of its lines: the engine looks for ``MARK`` anywhere.
+
 ``path`` is HEC-HMS's install: the ``HEC-HMS-4.x.app`` bundle on macOS, or the folder holding ``hms.jar``,
 ``jre/`` and ``lib/`` on Linux.
 """
@@ -17,10 +22,14 @@ import os
 import platform
 import shutil
 import subprocess
+import tempfile
 from collections import deque
 from pathlib import Path
 
+import numpy as np
+
 MARK = "@@HECHMS_BMI "
+UNDEFINED = -3.4028234663852886e38  # HEC-DSS's missing value
 SESSION = Path(__file__).with_name("jython") / "session.py"
 DEFAULT_IMAGE = "ubuntu:22.04"  # HEC-HMS 4.14's Linux libraries need glibc 2.29 or later
 
@@ -48,6 +57,47 @@ def _layout(path: Path) -> dict:
     raise FileNotFoundError(f"no HEC-HMS at {path}: give the HEC-HMS-4.x.app bundle or the Linux folder with hms.jar")
 
 
+def split_reply(line: str) -> tuple[str, dict | None]:
+    """A line of the session's stdout: (HEC-HMS's own text on it, the session's answer or None). The answer can follow
+    text HEC-DSS's C library left without a newline."""
+    i = line.find(MARK)
+    if i < 0:
+        return line, None
+    return line[:i], json.loads(line[i + len(MARK):])
+
+
+def pack(times, values) -> bytes:
+    """One series for the session's write: times as big-endian 32-bit ints (HEC minutes, Java's int), then values as
+    big-endian doubles, missing (None) as HEC-DSS's undefined value."""
+    t = np.asarray([int(x) for x in times], dtype=np.int64)
+    if len(t) and (t.min() < -2**31 or t.max() >= 2**31):
+        raise ValueError("times must fit HEC-DSS's 32-bit minutes")
+    v = np.asarray([UNDEFINED if x is None else float(x) for x in values], dtype=">f8")
+    if len(v) != len(t):
+        raise ValueError(f"{len(t)} times but {len(v)} values")
+    return t.astype(">i4").tobytes() + v.tobytes()
+
+
+def unpack(buf: bytes, layout: list) -> dict[str, dict]:
+    """The session's read: ``layout`` lists [path, {nt, nv, units, type, interval}] in the order the series are in
+    ``buf`` (nt times, then nv values, as ``pack`` lays them out). Values at or below HEC-DSS's undefined are None."""
+    out, off = {}, 0
+    for path, meta in layout:
+        meta = dict(meta)
+        nt, nv = meta.pop("nt"), meta.pop("nv")
+        t = np.frombuffer(buf, ">i4", nt, off)
+        off += 4 * nt
+        v = np.frombuffer(buf, ">f8", nv, off)
+        off += 8 * nv
+        vals = v.tolist()
+        for i in np.flatnonzero(v <= UNDEFINED * 0.99).tolist():
+            vals[i] = None
+        out[path] = {"times": t.tolist(), "values": vals, **meta}
+    if off != len(buf):
+        raise EngineError(f"read: {len(buf)} bytes from HEC-HMS, {off} expected")
+    return out
+
+
 class Engine:
     """One HEC-HMS session. ``runner``: ``"native"`` (HEC's build for this platform), ``"docker"`` (HEC's Linux build
     in an x86-64 container), or ``"auto"`` (native where HEC ships a build: macOS, Linux x86-64). ``heap`` caps the
@@ -72,9 +122,15 @@ class Engine:
         self.runner, self.image, self.heap = runner, image, heap
         self.mounts = [Path(m).resolve() for m in mounts]
         self._proc: subprocess.Popen | None = None
+        self._tmp: Path | None = None  # the session's folder for series in transit
         self._tail: deque[str] = deque(maxlen=60)
 
     # -- the session -------------------------------------------------------------------------------------------
+    def _scratch(self) -> Path:
+        if self._tmp is None:
+            self._tmp = Path(tempfile.mkdtemp(prefix="hechms-bmi-")).resolve()
+        return self._tmp
+
     def _command(self) -> list[str]:
         lay = self.layout
         java = [str(lay["java"]), "-Djava.awt.headless=true", "-Xms32M", f"-Xmx{self.heap}",
@@ -84,7 +140,7 @@ class Engine:
             return java
         cmd = ["docker", "run", "--rm", "-i", "--platform", "linux/amd64",
                "-v", f"{self.path}:{self.path}:ro", "-v", f"{SESSION.parent}:{SESSION.parent}:ro"]
-        for m in self.mounts:
+        for m in [*self.mounts, self._scratch()]:  # the scratch folder, for series in transit
             cmd += ["-v", f"{m}:{m}"]
         for k, v in lay["env"].items():
             cmd += ["-e", f"{k}={v}"]
@@ -103,11 +159,14 @@ class Engine:
     def _read(self) -> dict:
         assert self._proc is not None and self._proc.stdout is not None
         for line in self._proc.stdout:
-            if line.startswith(MARK):
-                return json.loads(line[len(MARK):])
-            self._tail.append(line.rstrip())
+            text, res = split_reply(line)
+            if text.strip():
+                self._tail.append(text.rstrip())
+            if res is not None:
+                return res
         code = self._proc.wait()
         self._proc = None
+        self._cleanup()
         raise EngineError(f"HEC-HMS exited ({code}):\n" + "\n".join(self._tail))
 
     def call(self, cmd: str, **kw) -> dict:
@@ -128,6 +187,7 @@ class Engine:
 
     def close(self) -> None:
         if self._proc is None:
+            self._cleanup()
             return
         try:
             self.call("quit")
@@ -139,6 +199,12 @@ class Engine:
                 proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 proc.kill()  # this process only, by its own handle
+        self._cleanup()
+
+    def _cleanup(self) -> None:
+        if self._tmp is not None:
+            shutil.rmtree(self._tmp, ignore_errors=True)
+            self._tmp = None
 
     def __enter__(self):
         self.start()
@@ -157,13 +223,31 @@ class Engine:
 
     def read(self, dss: str | os.PathLike, paths: list[str], start: str | None = None,
              end: str | None = None) -> dict[str, dict]:
-        """Series by path; with ``start`` and ``end`` (HEC-DSS times, "01JAN1970 0100"), only that window."""
-        return self.call("read", dss=str(Path(dss).resolve()), paths=list(paths), start=start, end=end)["series"]
+        """Series by path; with ``start`` and ``end`` (HEC-DSS times, "01JAN1970 0100"), only that window. Each is
+        {"times": HEC minutes, "values": floats with None where missing, "units", "type", "interval": minutes}. The
+        session streams the series to a file one at a time, so a long read needs no more of the JVM's heap than its
+        longest series."""
+        self.start()
+        data = self._scratch() / "read.bin"
+        try:
+            res = self.call("read", dss=str(Path(dss).resolve()), paths=list(paths), start=start, end=end,
+                            data=str(data))
+            return unpack(data.read_bytes(), res["series"])
+        finally:
+            data.unlink(missing_ok=True)
 
     def write(self, dss: str | os.PathLike, path: str, times: list[int], values: list[float | None],
               units: str, kind: str) -> None:
-        self.call("write", dss=str(Path(dss).resolve()), path=path, times=list(map(int, times)),
-                  values=[None if v is None else float(v) for v in values], units=units, type=kind)
+        """One regular series, stored as doubles: times in HEC minutes, values (None for missing)."""
+        self.start()
+        data = self._scratch() / "write.bin"
+        buf = pack(times, values)
+        data.write_bytes(buf)
+        try:
+            self.call("write", dss=str(Path(dss).resolve()), path=path, n=len(buf) // 12, units=units, type=kind,
+                      data=str(data))
+        finally:
+            data.unlink(missing_ok=True)
 
     def __repr__(self) -> str:
         return f"Engine({str(self.path)!r}, runner={self.runner!r})"

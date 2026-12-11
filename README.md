@@ -13,7 +13,7 @@ if HEC asks. It contains no HEC software: you install HEC-HMS yourself, under HE
 through HEC's published scripting interface and the project files HEC-HMS reads and writes; it does not decompile
 or modify HEC-HMS.
 
-**Status:** 0.2.0, released 2026-12-10 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
+**Status:** 0.2.1, released 2026-12-11 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
 (COMPATIBILITY.md).
 
 ```python
@@ -139,6 +139,9 @@ with Engine("/Applications/HEC-HMS-4.14.app") as hms:    # or the Linux folder h
     hms.compute(prj.hms, "1970 simulation")
     flow = hms.read(prj.folder / "w1.dss", ["//Station I/FLOW//1Hour/RUN:1970 simulation/"])
 ```
+
+`read` and `write` take series of any length (14 years of hourly values is routine): their values go between Python
+and HEC-HMS through a file in a temporary folder the engine keeps for its session, not through the session's pipe.
 
 ## Install
 

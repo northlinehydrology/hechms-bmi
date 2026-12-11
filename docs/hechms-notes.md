@@ -24,6 +24,18 @@ HEC-HMS version is supported only after these are checked again (COMPATIBILITY.m
 - **Re-reading files.** A project opened again sees every file as it is on disk then: a rewritten control, run,
   gage, DSS input or state file takes effect at the next compute in the same session (`scripts/read_source.py`,
   `two_days` and `gage_dss`).
+- **HEC-DSS prints through its own buffer.** HEC's native DSS library writes its messages (`-----DSS--- zwrite
+  ...`, one per block written or read: a 14-year hourly series is 168 monthly blocks) to stdout through the C
+  library's buffer, which goes out when it fills, not at line ends. Whatever the JVM prints meanwhile, the session's
+  answers included, can land in the middle of one of its lines: `... zwrite  Han@@HECHMS_BMI {"ok": true}`, then
+  `dle 117;  Version 1: ...` on the next. So the engine looks for its marker anywhere in a line. Up to 0.2.0 it
+  looked only at the start of a line, missed such an answer and waited for ever at 0 % CPU (a 2013-2026 hourly study,
+  Dec 11, 2026; `tests/test_engine.py`, `test_long_writes_answer`).
+- **Long series go through a file.** HEC-HMS's Jython builds a JSON answer as Python objects and then one string:
+  twenty 14-year hourly series (2.5 million values) in one read ran a 512 MB heap out of memory in `json`'s
+  `_iterencode`. The session moves a series' times and values through a binary file in the engine's temporary
+  folder instead, copied to and from Java's own arrays with `java.nio`, one series at a time, so a read needs no more
+  heap than its longest series (`test_long_reads_fit_a_small_heap`). The commands themselves stay short JSON lines.
 - **HEC-HMS rewrites some files.** A compute rewrites the run file (its execution time; spellings normalized) and
   may rewrite the basin file in its own layout (blank lines between groups, coordinates as doubles). Edits find
   properties by block and key, never by line position.
@@ -87,6 +99,8 @@ Each tested by changing one input in one place and running (`scripts/read_source
   the first and 200 in the second.
 - **Writing DSS.** HEC's Java DSS library stores a series in single precision unless told otherwise; the session
   stores doubles (`setStoreAsDoubles`), so what is read back is what HEC-HMS takes (`tests/test_engine.py`).
+- **Reading a whole series trims missing ends.** `HecDss.get(path, True)` (the D part blank: every block) returns a
+  series from its first value present to its last; missing values inside it come back as missing.
 - **Air temperature and ET gages** are read the same way, at each compute, from the series a gage points at
   ("Snow, temperature and ET" below).
 - **Not tested yet:** gridded precipitation written per window (Tenk reads HRAP grids from `hrap.dss`), gridded
