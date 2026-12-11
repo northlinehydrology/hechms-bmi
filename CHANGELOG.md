@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-10)
 
 Snow, air temperature and evapotranspiration, so a run can step through winters with its weather set through the BMI.
 
