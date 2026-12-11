@@ -31,6 +31,11 @@ HEC-HMS version is supported only after these are checked again (COMPATIBILITY.m
   `dle 117;  Version 1: ...` on the next. So the engine looks for its marker anywhere in a line. Up to 0.2.0 it
   looked only at the start of a line, missed such an answer and waited for ever at 0 % CPU (a 2013-2026 hourly study,
   Dec 11, 2026; `tests/test_engine.py`, `test_long_writes_answer`).
+- **Long series go through a file.** HEC-HMS's Jython builds a JSON answer as Python objects and then one string:
+  twenty 14-year hourly series (2.5 million values) in one read ran a 512 MB heap out of memory in `json`'s
+  `_iterencode`. The session moves a series' times and values through a binary file in the engine's temporary
+  folder instead, copied to and from Java's own arrays with `java.nio`, one series at a time, so a read needs no more
+  heap than its longest series (`test_long_reads_fit_a_small_heap`). The commands themselves stay short JSON lines.
 - **HEC-HMS rewrites some files.** A compute rewrites the run file (its execution time; spellings normalized) and
   may rewrite the basin file in its own layout (blank lines between groups, coordinates as doubles). Edits find
   properties by block and key, never by line position.

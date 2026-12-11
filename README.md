@@ -140,6 +140,9 @@ with Engine("/Applications/HEC-HMS-4.14.app") as hms:    # or the Linux folder h
     flow = hms.read(prj.folder / "w1.dss", ["//Station I/FLOW//1Hour/RUN:1970 simulation/"])
 ```
 
+`read` and `write` take series of any length (14 years of hourly values is routine): their values go between Python
+and HEC-HMS through a file in a temporary folder the engine keeps for its session, not through the session's pipe.
+
 ## Install
 
 ```bash

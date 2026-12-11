@@ -124,7 +124,29 @@ def test_long_writes_answer(small_engine, tmp_path):
     assert s["units"] == "MM" and s["type"] == "PER-CUM" and s["interval"] == 60
 
 
-# -- the session's framing, without HEC-HMS ------------------------------------------------------------------------
+def test_long_reads_fit_a_small_heap(small_engine, tmp_path):
+    """Twenty 14-year hourly series read in one call, with a 512 MB heap: every value back exactly."""
+    dss = tmp_path / "long.dss"
+    want = {}
+    for k in range(20):
+        times, values = _long(k)
+        path = f"//S{k}/FLOW//1HOUR/R/"
+        _bounded(lambda: small_engine.write(dss, path, times, values, "CMS", "PER-AVER"), 120, small_engine)
+        want[path] = (times, values)
+    got = _bounded(lambda: small_engine.read(dss, list(want)), 300, small_engine)
+    assert set(got) == set(want)
+    for path, (times, values) in want.items():
+        assert got[path]["times"] == times
+        assert got[path]["values"] == values  # exact: None where missing, the same doubles elsewhere
+    # a window of the same series, by HEC-DSS time
+    win = _bounded(lambda: small_engine.read(dss, ["//S3/FLOW//1HOUR/R/"], "01JUL2020 0100", "02JUL2020 2400"),
+                   60, small_engine)["//S3/FLOW//1HOUR/R/"]
+    times, values = want["//S3/FLOW//1HOUR/R/"]
+    i = times.index(win["times"][0])
+    assert len(win["times"]) == 48 and win["values"] == values[i:i + 48]
+
+
+# -- the session's framing and series files, without HEC-HMS -------------------------------------------------------
 def test_answer_found_after_hec_dss_text():
     from hechms_bmi.engine import split_reply
 
@@ -133,3 +155,24 @@ def test_answer_found_after_hec_dss_text():
     assert split_reply('@@HECHMS_BMI {"ready": true}\n') == ("", {"ready": True})
     assert split_reply("NOTE 10008: Finished opening project\n") == ("NOTE 10008: Finished opening project\n", None)
 
+
+def test_series_file_round_trip():
+    import struct
+
+    from hechms_bmi.engine import UNDEFINED, pack, unpack
+
+    times = [-5, 0, 60, 2**31 - 1]
+    values = [0.1, None, -3.4028234663852886e38, 1e-300]
+    buf = pack(times, values)
+    assert buf[:4] == struct.pack(">i", -5) and buf[16:24] == struct.pack(">d", 0.1)
+    assert buf[24:32] == struct.pack(">d", UNDEFINED)
+    two = buf + pack([7], [float("inf")])
+    got = unpack(two, [["/A/B/C//1HOUR/F/", {"nt": 4, "nv": 4, "units": "MM", "type": "PER-CUM", "interval": 60}],
+                       ["/A/X/C//1HOUR/F/", {"nt": 1, "nv": 1, "units": "MM", "type": "PER-CUM", "interval": 60}]])
+    a = got["/A/B/C//1HOUR/F/"]
+    assert a["times"] == times and a["values"] == [0.1, None, None, 1e-300] and a["units"] == "MM"
+    assert got["/A/X/C//1HOUR/F/"]["values"] == [float("inf")]
+    with pytest.raises(ValueError):
+        pack([2**31], [1.0])
+    with pytest.raises(ValueError):
+        pack([1, 2], [1.0])
