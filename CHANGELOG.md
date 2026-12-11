@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.1 (2026-12-11)
+
+Long series through the engine's session, from a 2013-2026 hourly study whose writes stalled and whose reads ran
+HEC-HMS's JVM out of memory. No result changes: values reach and leave HEC-DSS bit for bit as before.
+
+- Writes no longer stall. HEC-DSS's native library prints through its own buffer, so the session's answer could land
+  in the middle of one of its lines, and the engine, looking only at line starts, waited for ever. It now finds the
+  answer anywhere in a line (`docs/hechms-notes.md`, "Running").
+- Long reads no longer run the JVM out of memory. `Engine.read` and `Engine.write` move times and values through a
+  binary file in a temporary folder the engine keeps for its session (big-endian 32-bit times and doubles, copied
+  straight to and from Java's arrays), one series at a time, instead of as JSON on the pipe. Twenty 14-year hourly
+  series read back exactly in one call with a 512 MB heap. The folder is removed when the engine closes; with
+  `runner="docker"` it is mounted into the container.
+- The session script still takes a series inline in its JSON command when no file is named, as before.
+- Tests: 14-year hourly writes and reads with HEC-HMS (`tests/test_engine.py`); the answer's framing and the series
+  file's layout without it.
+
 ## 0.2.0 (2026-12-10)
 
 Snow, air temperature and evapotranspiration, so a run can step through winters with its weather set through the BMI.
