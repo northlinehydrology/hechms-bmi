@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-12)
+
+Passes CSDMS's BMI conformance tests.
 
 - A state set before the first update to what it reads (NaN: no state saved yet) changes nothing, and is taken as
   that instead of refused, so what `get_value` gives can be set back. Any other value is still refused until the
