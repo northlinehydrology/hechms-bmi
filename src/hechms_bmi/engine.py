@@ -78,23 +78,32 @@ def pack(times, values) -> bytes:
     return t.astype(">i4").tobytes() + v.tobytes()
 
 
-def unpack(buf: bytes, layout: list) -> dict[str, dict]:
-    """The session's read: ``layout`` lists [path, {nt, nv, units, type, interval}] in the order the series are in
-    ``buf`` (nt times, then nv values, as ``pack`` lays them out). Values at or below HEC-DSS's undefined are None."""
-    out, off = {}, 0
+def unpack(f, layout: list, arrays: bool = False) -> dict[str, dict]:
+    """The session's read, from the binary file object ``f``: ``layout`` lists [path, {nt, nv, units, type,
+    interval}] in the order the series are in the file (nt times, then nv values, as ``pack`` lays them out), read
+    one series at a time. Values at or below HEC-DSS's undefined are missing: None in lists, or with ``arrays``, NaN
+    in a float64 array (times then an int64 array)."""
+    out = {}
     for path, meta in layout:
         meta = dict(meta)
         nt, nv = meta.pop("nt"), meta.pop("nv")
-        t = np.frombuffer(buf, ">i4", nt, off)
-        off += 4 * nt
-        v = np.frombuffer(buf, ">f8", nv, off)
-        off += 8 * nv
-        vals = v.tolist()
-        for i in np.flatnonzero(v <= UNDEFINED * 0.99).tolist():
-            vals[i] = None
-        out[path] = {"times": t.tolist(), "values": vals, **meta}
-    if off != len(buf):
-        raise EngineError(f"read: {len(buf)} bytes from HEC-HMS, {off} expected")
+        tb, vb = f.read(4 * nt), f.read(8 * nv)
+        if len(tb) != 4 * nt or len(vb) != 8 * nv:
+            raise EngineError(f"read: the series file from HEC-HMS ended inside {path}")
+        t = np.frombuffer(tb, ">i4").astype(np.int64)
+        v = np.frombuffer(vb, ">f8").astype(np.float64)  # native order; the same doubles
+        missing = v <= UNDEFINED * 0.99
+        if arrays:
+            v[missing] = np.nan
+            out[path] = {"times": t, "values": v, **meta}
+        else:
+            vals = v.tolist()
+            for i in np.flatnonzero(missing).tolist():
+                vals[i] = None
+            out[path] = {"times": t.tolist(), "values": vals, **meta}
+        del tb, vb, t, v
+    if f.read(1):
+        raise EngineError("read: the series file from HEC-HMS is longer than its layout")
     return out
 
 
@@ -222,17 +231,19 @@ class Engine:
         return self.call("catalog", dss=str(Path(dss).resolve()))["paths"]
 
     def read(self, dss: str | os.PathLike, paths: list[str], start: str | None = None,
-             end: str | None = None) -> dict[str, dict]:
+             end: str | None = None, arrays: bool = False) -> dict[str, dict]:
         """Series by path; with ``start`` and ``end`` (HEC-DSS times, "01JAN1970 0100"), only that window. Each is
-        {"times": HEC minutes, "values": floats with None where missing, "units", "type", "interval": minutes}. The
-        session streams the series to a file one at a time, so a long read needs no more of the JVM's heap than its
-        longest series."""
+        {"times": HEC minutes, "values": floats with None where missing, "units", "type", "interval": minutes}.
+        With ``arrays``, "times" is an int64 numpy array and "values" a float64 one with NaN where missing: about a
+        tenth of the memory of lists for long reads. The session streams the series to a file one at a time, so a
+        long read needs no more of the JVM's heap than its longest series."""
         self.start()
         data = self._scratch() / "read.bin"
         try:
             res = self.call("read", dss=str(Path(dss).resolve()), paths=list(paths), start=start, end=end,
                             data=str(data))
-            return unpack(data.read_bytes(), res["series"])
+            with open(data, "rb") as f:
+                return unpack(f, res["series"], arrays)
         finally:
             data.unlink(missing_ok=True)
 
