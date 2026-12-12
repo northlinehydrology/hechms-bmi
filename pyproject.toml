@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hechms-bmi"
-version = "0.2.3"
+version = "0.3.0"
 description = "HEC-HMS through the Basic Model Interface (BMI 2.0), stepped one window at a time through HEC-HMS's own saved states, in SI units"
 readme = "README.md"
 requires-python = ">=3.11"

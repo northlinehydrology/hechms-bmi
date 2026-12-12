@@ -13,7 +13,7 @@ if HEC asks. It contains no HEC software: you install HEC-HMS yourself, under HE
 through HEC's published scripting interface and the project files HEC-HMS reads and writes; it does not decompile
 or modify HEC-HMS.
 
-**Status:** 0.2.3, released 2026-12-12 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
+**Status:** 0.3.0, released 2026-12-12 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
 and natively on Linux (COMPATIBILITY.md). Passes CSDMS's BMI conformance tests (bmi-tester).
 
 ```python
