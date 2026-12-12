@@ -1,5 +1,6 @@
 # The tests that need no HEC-HMS: HEC-HMS's project files edited and read, on Linux, macOS and Windows. Tests that
-# run HEC-HMS skip here: HEC-HMS and HEC's sample projects are not in the repository (README, Tests).
+# run HEC-HMS skip here: HEC-HMS and HEC's sample projects are not in the repository (README, Tests). nightly.yml runs
+# these again each night, and the tests that run HEC-HMS, with CSDMS's BMI conformance tests, on HEC's Linux build.
 
 name: test
 
@@ -7,6 +8,7 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:                  # nightly.yml runs these again each night
 
 defaults:
   run:

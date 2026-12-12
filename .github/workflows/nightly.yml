@@ -1,0 +1,70 @@
+# Each night, what a push can't show.
+#
+# locked: test.yml again, every job of it, on uv.lock's dependencies with no push, so a change in GitHub's runners
+#   shows up.
+# hec-hms: HEC-HMS 4.14's Linux build, from HEC's own release (github.com/HydrologicEngineeringCenter/hec-downloads,
+#   kept in the Actions cache), run natively on Linux x86-64: the whole suite, the tests that run HEC-HMS among it,
+#   and CSDMS's BMI conformance tests (bmi-tester, every stage; tools/bmi_conformance.py) on HEC's Tifton sample.
+# bmi-tester: the conformance tests from the newest commit on bmi-tester's main, past the one pyproject.toml pins, as
+#   an early warning of a change in what the tests ask. Not pinned; a failure here doesn't fail the run.
+
+name: nightly
+
+on:
+  schedule:
+    - cron: "35 7 * * *"          # 07:35 UTC
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/nightly.yml]   # a change to this workflow runs it before it lands
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  HMS_RELEASE: "1.0.47"           # hec-downloads' tag for HEC-HMS 4.14
+  HMS_ASSET: HEC-HMS-4.14-linux64.tar.gz
+  HECHMS_HOME: ${{ github.workspace }}/work/hms/HEC-HMS-4.14
+  HECHMS_SAMPLES: ${{ github.workspace }}/work/samples/samples
+
+jobs:
+  locked:
+    uses: ./.github/workflows/test.yml
+
+  hec-hms:
+    strategy:
+      fail-fast: false
+      matrix:
+        bmi-tester: [pinned, main]
+    continue-on-error: ${{ matrix.bmi-tester == 'main' }}
+    runs-on: ubuntu-latest
+    name: HEC-HMS 4.14 on Linux, bmi-tester ${{ matrix.bmi-tester }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/cache@v4
+        id: hms
+        with:
+          path: work/hms
+          key: hec-hms-${{ env.HMS_RELEASE }}-linux64
+      - name: HEC-HMS 4.14's Linux build, from HEC's release
+        if: steps.hms.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$HMS_RELEASE" -R HydrologicEngineeringCenter/hec-downloads -p "$HMS_ASSET" -D work/downloads
+          mkdir -p work/hms
+          tar -xzf "work/downloads/$HMS_ASSET" -C work/hms
+      - name: HEC's sample projects, from the samples.zip HEC-HMS ships
+        run: unzip -q "$HECHMS_HOME/samples.zip" -d work/samples
+      - run: uv sync --locked
+      - if: matrix.bmi-tester == 'main'
+        name: The newest bmi-tester on CSDMS's main
+        run: |
+          uv pip install --upgrade "bmi-tester[units] @ git+https://github.com/csdms/bmi-tester"
+          uv run --no-sync python -c "import bmi_tester; print('bmi-tester', bmi_tester.__version__)"
+      - if: matrix.bmi-tester == 'pinned'
+        name: The suite, with the tests that run HEC-HMS
+        run: uv run --no-sync pytest -q -rs
+      - name: CSDMS's BMI conformance tests (bmi-tester), every stage, on Tifton
+        run: uv run --no-sync python tools/bmi_conformance.py tifton

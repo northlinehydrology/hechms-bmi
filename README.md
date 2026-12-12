@@ -165,6 +165,7 @@ uv sync
 uv run pytest                     # project files; HEC-HMS tests where HEC-HMS and its samples are present
 uv run python scripts/bmi_check.py tifton castro tenk river_bend
 uv run python scripts/restart_test.py tifton castro tenk river_bend
+uv run python tools/bmi_conformance.py tifton    # CSDMS's BMI conformance tests (bmi-tester), every stage
 uv run python scripts/read_source.py
 uv run python scripts/probe_keywords.py
 ```
@@ -172,6 +173,12 @@ uv run python scripts/probe_keywords.py
 Tests that run HEC-HMS need it (`HECHMS_HOME`, default `work/hms/HEC-HMS-4.14.app`) and HEC's sample projects,
 unpacked from the `samples.zip` that ships with HEC-HMS (`HECHMS_SAMPLES`, default `work/samples/samples`); without
 them they are skipped. Neither is in this repository.
+
+CI runs the tests that need no HEC-HMS on Linux, macOS and Windows on every push. Each night it also downloads
+HEC-HMS 4.14's Linux build from HEC's release and runs, natively on Linux, the whole suite and CSDMS's BMI
+conformance tests (bmi-tester, every stage, with its unit checks) on HEC's Tifton sample. bmi-tester's
+`tools/bmi_conformance.py` runs on any sample whose run can be stepped (Castro's runs read a total-storm gage, which
+the wrapper refuses).
 
 ## Layout
 
