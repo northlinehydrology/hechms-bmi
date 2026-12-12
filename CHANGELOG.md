@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-12)
 
 HEC-HMS's hydrograph inside an update, and runs saved and continued in another process.
 
