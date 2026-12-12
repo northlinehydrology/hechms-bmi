@@ -65,6 +65,12 @@ Outflow volumes agree to 3e-14 relative or better; the reference there is a diff
 cumulative volumes, which rounds. Inputs reach HEC-HMS exactly as set (`tests/test_bmi.py`): 10 mm on a gage over a
 day gave the subbasin 10 mm, a source set to 2 m3 s-1 added 2 m3 s-1, and a diversion set to 0.1 m3 s-1 took it.
 
+A run saved with `save_state` and continued in a new process with `load_state` is the run that never stopped, bit
+for bit, on Tifton, River Bend, Tenk, Castro, Tifton with snow and the Saline-Raisin study's Upper Saline model (up
+to 956,700 values compared; `scripts/series_restart_check.py`, `docs/restart-tests.md`). Each update's `series` is
+HEC-HMS's own hydrograph: joined, it is the unbroken run's, and HEC-HMS's volume over the update is the trapezoid of
+its points to 7e-16.
+
 Restarts through HEC-HMS's saved states match an unbroken run exactly or to the last bit of a double
 (`docs/restart-tests.md`):
 
@@ -171,6 +177,7 @@ uv sync
 uv run pytest                     # project files; HEC-HMS tests where HEC-HMS and its samples are present
 uv run python scripts/bmi_check.py tifton castro tenk river_bend
 uv run python scripts/restart_test.py tifton castro tenk river_bend
+uv run python scripts/series_restart_check.py tifton river_bend tenk castro tifton_snow
 uv run python tools/bmi_conformance.py tifton    # CSDMS's BMI conformance tests (bmi-tester), every stage
 uv run python scripts/read_source.py
 uv run python scripts/probe_keywords.py
@@ -190,7 +197,8 @@ the wrapper refuses).
 
 - `src/hechms_bmi/`: `bmi.py` (`HecHmsBmi`), `engine.py` (the HEC-HMS session), `jython/session.py` (the script
   that runs inside HEC-HMS), `project.py` (HEC-HMS's text files: control, run, gages, states).
-- `scripts/`: the BMI against unbroken runs (`bmi_check.py`), the restart tests (`restart_test.py`), where each input
+- `scripts/`: the BMI against unbroken runs (`bmi_check.py`), the restart tests (`restart_test.py`), series over
+  updates and runs saved and continued in a new process (`series_restart_check.py`), where each input
   is read (`read_source.py`), and which spellings HEC-HMS takes in its files (`probe_keywords.py`).
 - `docs/`: the BMI (`bmi.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
 

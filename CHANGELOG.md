@@ -15,8 +15,11 @@ HEC-HMS's hydrograph inside an update, and runs saved and continued in another p
   time and the windows. A model initialized afresh that loads them continues bit for bit as the run that never
   stopped. A state from another model (its `.hms`, basin, met or gage file, run, start, interval, time step or
   variables) is refused.
-- HEC-HMS 4.14's outflow volume over an update is the trapezoid of its flow points, to rounding (at most 4e-16
+- HEC-HMS 4.14's outflow volume over an update is the trapezoid of its flow points, to rounding (at most 7.2e-16
   relative on HEC's samples and the Saline-Raisin model).
+- `scripts/series_restart_check.py`: each update's series joined against an unbroken run, the volume against the
+  trapezoid, and a run saved halfway and continued in a new process against the run that never stopped, on HEC's
+  samples and any project (`docs/restart-tests.md`).
 
 ## 0.2.3 (2026-12-12)
 

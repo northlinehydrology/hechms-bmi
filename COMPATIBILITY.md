@@ -12,6 +12,7 @@ is supported only when that has been done and the suite passes on it.
 | 4.14 | macOS (x86-64, under Rosetta) | **Tested** (0.2.1): long series through the session | macOS 14 arm64: 14-year hourly series written, and twenty read back in one call with a 512 MB heap, exactly; the same through Docker (`linux/amd64`) |
 | 4.14 | Linux x86-64 | **Partly tested** | in Docker (`ubuntu:22.04`, `linux/amd64`, Rosetta) on macOS 14 arm64: a Tifton window bit-identical to the macOS build, results and state |
 | 4.14 | Linux x86-64 | **Tested** (0.2.3): natively, each night | GitHub's `ubuntu-26.04` runner, HEC's Linux build from HEC's release: the suite with HEC-HMS (24 passed), and CSDMS's bmi-tester, every stage, on Tifton (52 passed, 30 skipped) |
+| 4.14 | macOS (x86-64, under Rosetta) | **Tested** (0.3.0): series over an update, save and load | macOS 14 arm64; Tifton, River Bend, Tenk, Castro, Tifton with snow, and the Saline-Raisin study's Upper Saline model: runs saved and continued in a new process bit-identical to the run never stopped (`scripts/series_restart_check.py`) |
 | 4.13 and earlier | | Not tested | — |
 
 ## Platforms
