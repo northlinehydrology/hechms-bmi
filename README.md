@@ -14,7 +14,7 @@ through HEC's published scripting interface and the project files HEC-HMS reads 
 or modify HEC-HMS.
 
 **Status:** 0.2.2, released 2026-12-11 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
-(COMPATIBILITY.md).
+and natively on Linux (COMPATIBILITY.md). Passes CSDMS's BMI conformance tests (bmi-tester).
 
 ```python
 import numpy as np
@@ -124,7 +124,7 @@ Mac with Apple silicon; the first is used:
   `ubuntu:22.04` (HEC-HMS 4.14's libraries need glibc 2.29, newer than `rockylinux:8`'s), and a Tifton window gave
   results and a state bit-identical to the macOS build's. Its launcher `hec-hms.sh` insists on a display or Xvfb;
   the wrapper calls Java directly instead. The container's start adds about 10 s, once per session.
-- **HEC's Linux build natively** on Linux x86-64, the same way. Not yet tested.
+- **HEC's Linux build natively** on Linux x86-64, the same way. Tested each night in CI (below).
 
 The engine can also be used alone:
 
