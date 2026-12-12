@@ -3,6 +3,7 @@ and its samples (conftest.py)."""
 
 from __future__ import annotations
 
+import shutil
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -70,10 +71,10 @@ def _tifton(sample, days: int = 4) -> Project:
 def _model(prj: Project, run: str = RUN, **extra) -> HecHmsBmi:
     if not HOME.exists():
         pytest.skip(f"no HEC-HMS at {HOME} (set HECHMS_HOME)")
-    cfg = prj.folder.parent / f"{prj.folder.name}.toml"
-    lines = [f'project = "{prj.hms}"', f'run = "{run}"', f'hms = "{HOME}"',
-             f'run_dir = "{prj.folder.name}-bmi"'] + [f"{k} = {v!r}" for k, v in extra.items()]
-    cfg.write_text("\n".join(lines).replace("'", '"') + "\n")
+    cfg = prj.folder.parent / f"{prj.folder.name}-{extra.get('run_dir', 'bmi')}.toml"
+    keys = {"project": str(prj.hms), "run": run, "hms": str(HOME), "run_dir": f"{prj.folder.name}-bmi", **extra}
+    cfg.write_text("".join(f"{k} = {str(v).lower() if isinstance(v, bool) else repr(v)}\n".replace("'", '"')
+                           for k, v in keys.items()))
     m = HecHmsBmi()
     m.initialize(str(cfg))
     return m
@@ -299,3 +300,176 @@ def test_set_state_before_the_first_update(sample):
         runs[case] = m.get_value_ptr("soil_water__depth")[0]
         m.finalize()
     assert runs["same"] == runs["as is"]
+
+
+def test_series_over_updates(sample):
+    """Each update's FLOW series: HEC-HMS's hourly points from the update's start to its end, in m3 s-1, each
+    starting where the last ended; HEC-HMS's own volume over the update is the trapezoid of its points to rounding.
+    A period series has a point per step. Earlier updates' series come back from their kept results."""
+    prj = _tifton(sample)
+    m = _model(prj, keep_results=True)
+    m.set_value(INPUT_RAIN, np.array([0.02 / 86400]))  # a wet first day, so the hydrograph moves
+    with pytest.raises(RuntimeError, match="no update yet"):
+        m.series("Station I")
+    got, first = [], []
+    while m.get_current_time() < m.get_end_time():
+        m.update()
+        if m.get_current_time() == 86400:
+            m.set_value(INPUT_RAIN, np.array([np.nan]))
+        s = m.series("Station I")
+        assert (s.units, s.kind, s.param, s.start, s.end) == ("m3 s-1", "INST-VAL", "FLOW",
+                                                             m.get_current_time() - 86400, m.get_current_time())
+        assert s.times[0] == s.start and s.times[-1] == s.end and len(s.times) == 25
+        assert s.values[-1] == m.get_value_ptr("element_water__volume_flow_rate")[1]
+        assert s.volume == m.get_value_ptr("element_water__flow_volume_last_update")[1]
+        trap = float(np.sum((s.values[1:] + s.values[:-1]) / 2 * np.diff(s.times)))
+        assert s.volume == pytest.approx(trap, rel=1e-13, abs=0)
+        first.append(s.values[0])
+        got.append(s)
+        rain = m.series("74006", "precip-inc")  # a period series: one per step, at each step's end
+        assert rain.kind == "PER-CUM" and len(rain.times) == 24 and rain.times[0] == s.start + 3600
+        assert rain.volume is None
+        assert rain.values.sum() == pytest.approx(
+            m.get_value_ptr("atmosphere_water__precipitation_depth_last_update")[0], rel=1e-12)
+    assert all(a == b.values[-1] for a, b in zip(first[1:], got[:-1]))
+    early = m.series("Station I", window=0)  # read back from the window's kept results
+    assert np.array_equal(early.values, got[0].values) and np.array_equal(early.times, got[0].times)
+    assert early.volume == got[0].volume
+    with pytest.raises(KeyError, match="writes no STORAGE-SOIL"):
+        m.series("Station I", "STORAGE-SOIL")
+    with pytest.raises(IndexError):
+        m.series("Station I", window=4)
+    m.finalize()
+
+
+def test_series_without_inputs_is_the_unbroken_runs(engine, sample):
+    """With the gages on their own series, the joined hourly FLOW at every element is the unbroken run's, bit for
+    bit."""
+    one, prj = _tifton(sample, days=3), _tifton(sample, days=3)
+    one.set_states(RUN, None, None, None, dss_file="one.dss")
+    engine.compute(one.hms, RUN)
+    m = _model(prj)
+    joined: dict[str, list] = {"74006": [], "Station I": []}
+    while m.get_current_time() < m.get_end_time():
+        m.update()
+        for e, vals in joined.items():
+            s = m.series(e)
+            vals.extend(s.values if not vals else s.values[1:])
+    with pytest.raises(ValueError, match="keep_results"):
+        m.series("Station I", window=0)
+    m.finalize()
+    for e, vals in joined.items():
+        p = f"//{e}/FLOW//1Hour/RUN:1970 simulation/"
+        ref = np.array(engine.read(one.folder / "one.dss", [p])[p]["values"]) * 0.028316846592
+        assert len(vals) == 3 * 24 + 1
+        assert np.array_equal(np.array(vals), ref[: len(vals)]), e
+
+
+def _everything(m: HecHmsBmi) -> dict[str, np.ndarray]:
+    out = {n: m.get_value_ptr(n).copy() for n in m.get_output_var_names()}
+    for e, prm in sorted(m._last_points):
+        s = m.series(e, prm)
+        out[f"{e}|{prm}|t"], out[f"{e}|{prm}|v"] = s.times, s.values
+        out[f"{e}|{prm}|vol"] = np.array([np.nan if s.volume is None else s.volume])
+    return out
+
+
+def _same(a: dict, b: dict) -> bool:
+    return a.keys() == b.keys() and all(np.array_equal(a[k], b[k], equal_nan=True) for k in a)
+
+
+def _schedule(m: HecHmsBmi, k: int) -> None:
+    """Rain set on the first update and held, the gage's own again on the fourth; soil water set before the third."""
+    if k == 0:
+        m.set_value(INPUT_RAIN, np.array([0.015 / 86400]))
+    if k == 2:
+        m.set_value("soil_water__depth", m.get_value_ptr("soil_water__depth") * 0.8)
+    if k == 3:
+        m.set_value(INPUT_RAIN, np.array([np.nan]))
+
+
+def test_save_and_load_continue_bit_for_bit(sample, tmp_path):
+    """Saved after two updates, with rain held and a soil water state set but not yet written, and loaded into a
+    new model in a new run folder: the last two updates give the straight run's every value and series, bit for
+    bit. Without the state that was set, they don't."""
+    prj = _tifton(sample)
+    straight = _model(prj, run_dir="straight")
+    rows = []
+    for k in range(4):
+        _schedule(straight, k)
+        straight.update()
+        rows.append(_everything(straight))
+    straight.finalize()
+
+    first = _model(prj, run_dir="first")
+    for k in range(2):
+        _schedule(first, k)
+        first.update()
+        assert _same(_everything(first), rows[k])
+    _schedule(first, 2)  # set before the save: carried, written by the next update
+    saved = first.save_state(tmp_path / "saved")
+    first.finalize()
+    shutil.rmtree(first.run_dir)
+    assert sorted(p.name for p in saved.iterdir()) == ["bmi_w00001.state", "manifest.json", "values.npz"]
+
+    second = _model(prj, run_dir="second")
+    ptr = second.get_value_ptr("element_water__volume_flow_rate")
+    second.load_state(saved)
+    assert second.get_current_time() == 2 * 86400 and len(second.windows) == 2
+    assert ptr is second.get_value_ptr("element_water__volume_flow_rate")
+    assert np.array_equal(ptr, rows[1]["element_water__volume_flow_rate"])
+    assert second.get_value_ptr(INPUT_RAIN)[0] == 0.015 / 86400
+    assert second.series("Station I").volume == rows[1]["Station I|FLOW|vol"][0]
+    for k in (2, 3):
+        if k == 3:
+            _schedule(second, k)
+        second.update()
+        assert _same(_everything(second), rows[k]), k
+    second.finalize()
+
+    # the same, but losing the state set before the save: the test would see it
+    third = _model(prj, run_dir="third")
+    third.load_state(saved)
+    third._pending.clear()
+    third.update()
+    assert not np.array_equal(third.get_value_ptr("soil_water__depth"), rows[2]["soil_water__depth"])
+    third.finalize()
+
+
+def test_load_state_refuses(sample, tmp_path):
+    """A saved state loads only before the first update, and only into the model it came from."""
+    prj = _tifton(sample, days=2)
+    m = _model(prj, run_dir="a")
+    m.update()
+    saved = m.save_state(tmp_path / "saved")
+    with pytest.raises(RuntimeError, match="before the first update"):
+        m.load_state(saved)
+    m.finalize()
+    (tmp_path / "junk").mkdir()
+    (tmp_path / "junk" / "x").write_text("x")
+    other = _model(prj, run_dir="b")
+    with pytest.raises(FileExistsError):
+        other.save_state(tmp_path / "junk")
+    other.finalize()
+    basin = prj.folder / "Tifton.basin"
+    basin.write_text(basin.read_text().replace("Description:", "Description: changed", 1))
+    changed = _model(prj, run_dir="c")
+    with pytest.raises(ValueError, match="basin file differs"):
+        changed.load_state(saved)
+    changed.finalize()
+
+
+def test_save_before_the_first_update(sample, tmp_path):
+    """A state saved before any update loads as the start: the run is as if nothing had been loaded."""
+    prj = _tifton(sample, days=2)
+    a = _model(prj, run_dir="a")
+    saved = a.save_state(tmp_path / "saved")
+    assert not list(saved.glob("*.state"))
+    a.update()
+    want = _everything(a)
+    a.finalize()
+    b = _model(prj, run_dir="b")
+    b.load_state(saved)
+    b.update()
+    assert _same(_everything(b), want)
+    b.finalize()

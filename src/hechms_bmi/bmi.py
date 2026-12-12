@@ -10,10 +10,15 @@ precipitation, air temperature and evapotranspiration gages its met model uses, 
 diversions use. It adds no elements and
 changes no methods. In its working copy it changes only what stepping needs: the run's window, its saved states,
 the DSS file results go to, and, once an input is set, where that gage's series is read from.
+
+Beside the BMI, ``series`` gives a series over the last update as HEC-HMS computed it (its own points, in SI), and
+``save_state``/``load_state`` save a run and continue it in another process exactly as the run would have gone on.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import re
@@ -43,6 +48,9 @@ ELEMENTS = ("Subbasin", "Reach", "Junction", "Reservoir", "Source", "Sink", "Div
 MARKER = ".hechms-bmi"
 RUN_DSS = "bmi_window.dss"
 INPUT_DSS = "bmi_inputs.dss"
+STATE_MANIFEST = "manifest.json"  # save_state's files
+STATE_VALUES = "values.npz"
+STATE_FORMAT = 1
 
 # HEC-HMS result parameter -> (variable, grid, how): "end" the value at the window's end, "sum" the window's total
 # (a running total and a _last_update total), "volume" HEC-HMS's cumulative volume, which restarts at 0 each window,
@@ -109,6 +117,11 @@ def _si(units: str) -> tuple[float, float]:
         raise ValueError(f"HEC-DSS units {units!r} are not known to hechms-bmi") from None
 
 
+def _version() -> str:
+    from . import __version__
+    return __version__
+
+
 def _lines(path: Path) -> list[str]:
     return path.read_text(errors="replace").splitlines()
 
@@ -155,6 +168,29 @@ class _Series:
     element: str
     factor: float  # to SI
     offset: float = 0.0  # to SI, after the factor (temperatures)
+
+
+@dataclass(frozen=True)
+class WindowSeries:
+    """One HEC-HMS series over one update, as HEC-HMS computed it (``HecHmsBmi.series``).
+
+    ``times`` are seconds since the control's start (the BMI's time), ``values`` the series in SI at those times,
+    HEC-HMS's own points at its control interval, not resampled. An instantaneous series (``kind`` ``INST-VAL``:
+    flows, stores) has a point at the update's start and one at each step to its end; a period series (``PER-CUM``,
+    ``PER-AVER``: depths over each step, air temperature) has one per step, each labelled at its step's end.
+    ``volume`` (m3), for ``FLOW``, is the outflow volume over the update as HEC-HMS integrated it (its
+    ``FLOW-CUMULATIVE`` at the update's end, as ``element_water__flow_volume_last_update`` gives it); None for
+    other series or an element that writes no cumulative volume. NaN where HEC-HMS wrote a missing value."""
+
+    element: str
+    param: str
+    start: float  # s, the update's start
+    end: float    # s, its end
+    times: np.ndarray
+    values: np.ndarray
+    units: str
+    kind: str
+    volume: float | None = None
 
 
 @dataclass
@@ -228,6 +264,7 @@ class HecHmsBmi(Bmi):
         (self.run_dir / MARKER).write_text("a hechms-bmi working copy; removed and remade by initialize\n")
         self.project = Project(self.run_dir / src.hms.name)
         prj = self.project
+        self._identity = self._model_files()
 
         self.start_datetime, end, self._interval = prj.window(self.run)
         self._end = (end - self.start_datetime).total_seconds()
@@ -251,9 +288,18 @@ class HecHmsBmi(Bmi):
         self._k = 0
         self._state: str | None = None
         self._pending: dict[tuple[str, int], float] = {}
+        self._last_points: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, str]] = {}
         self.windows: list[dict] = []
         self._define()
         self._open = True
+
+    def _model_files(self) -> dict[str, str]:
+        """SHA-256 of the files that make the model, as copied (before the wrapper edits any): the .hms, the run's
+        basin and met models and the gage file. A saved state loads only into the same model."""
+        prj = self.project
+        files = {"hms": prj.hms, "basin": prj.basin_file(self.run), "met": prj.met_file(self.run),
+                 "gage": prj.gage_file}
+        return {k: hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else "" for k, f in files.items()}
 
     def _check_met(self) -> None:
         """Refuse met models a window can't take: storms spread over whatever period is computed."""
@@ -428,6 +474,8 @@ class HecHmsBmi(Bmi):
 
     @staticmethod
     def _units(param: str) -> str:
+        if param == "FLOW-CUMULATIVE":
+            return "m3"
         if param.startswith("FLOW"):
             return "m3 s-1"
         if param == "STORAGE":
@@ -549,15 +597,41 @@ class HecHmsBmi(Bmi):
             fh.write(nl.join(lines) + nl)
         self._pending.clear()
 
-    def _read(self, start: datetime, end: datetime) -> None:
-        t0, t1 = hec_minutes(start), hec_minutes(end)
+    def _fetch(self, start: datetime, end: datetime, run_dss: Path, series: list[_Series]) -> dict[str, dict]:
+        """The window's records of ``series``: the run's from ``run_dss``, the met model's from its own DSS file."""
         got: dict[str, dict] = {}
-        run_paths = [s.path for s in self._series if s.dss == "run"]
-        met_paths = [s.path for s in self._series if s.dss == "met"]
+        run_paths = [s.path for s in series if s.dss == "run"]
+        met_paths = [s.path for s in series if s.dss == "met"]
         if run_paths:
-            got.update(self.engine.read(self.project.folder / RUN_DSS, run_paths))
+            got.update(self.engine.read(run_dss, run_paths))
         if met_paths:
             got.update(self.engine.read(self._met_dss, met_paths, dss_time(start), dss_time(end)))
+        return got
+
+    def _points(self, got: dict[str, dict], start: datetime, end: datetime,
+                series: list[_Series]) -> dict[tuple[str, str], tuple[np.ndarray, np.ndarray, str]]:
+        """Each series' points in the window, as (seconds since the control's start, SI values, HEC-DSS type):
+        instantaneous ones from its start to its end, period ones after its start (a period labelled at the
+        window's start is the window before's)."""
+        t0, t1 = hec_minutes(start), hec_minutes(end)
+        origin = hec_minutes(self.start_datetime)
+        out = {}
+        for s in series:
+            rec = got.get(s.path)
+            if rec is None:
+                continue
+            kind = str(rec.get("type", "")).upper()
+            lo = t0 + 1 if kind.startswith("PER") else t0
+            pts = [(t, v) for t, v in zip(rec["times"], rec["values"]) if lo <= t <= t1]
+            times = np.array([(t - origin) * 60.0 for t, _ in pts], dtype=np.float64)
+            vals = np.array([np.nan if v is None else v for _, v in pts], dtype=np.float64) * s.factor + s.offset
+            out[(s.element, s.param)] = (times, vals, kind)
+        return out
+
+    def _read(self, start: datetime, end: datetime) -> None:
+        t0, t1 = hec_minutes(start), hec_minutes(end)
+        got = self._fetch(start, end, self.project.folder / RUN_DSS, self._series)
+        self._last_points = self._points(got, start, end, self._series)
         for name, where in self._where.items():
             _, _, how = _RESULTS[where[0][1].param]
             var = self._vars[name]
@@ -603,6 +677,170 @@ class HecHmsBmi(Bmi):
 
     def get_time_units(self) -> str:
         return "s"
+
+    # ------------------------------------------------------- series over an update
+    def series(self, element: str, param: str = "FLOW", window: int = -1) -> WindowSeries:
+        """A series over one update as HEC-HMS computed it: its own points at the control's interval, in SI.
+
+        ``element`` is the HEC-HMS element (an outlet, a junction, a subbasin...), ``param`` the HEC-HMS parameter
+        (``FLOW``, ``FLOW-BASE``, ``STORAGE-SOIL``, ``PRECIP-INC``...: any the BMI's variables come from, where this
+        element writes it). ``window`` indexes ``self.windows``: -1, the last update, is always kept; an earlier one
+        is read back from its results file, which needs ``keep_results = true``. For ``FLOW``, ``volume`` is
+        HEC-HMS's own outflow volume over the update; the trapezoid of the points is the caller's to compare with it
+        (docs/bmi.md, "Series over an update")."""
+        self._check_open()
+        if not self.windows:
+            raise RuntimeError("series: no update yet")
+        n = len(self.windows)
+        k = window + n if window < 0 else window
+        if not 0 <= k < n:
+            raise IndexError(f"series: window {window}, but there have been {n} updates")
+        param = param.upper()
+        found = [s for s in self._series if s.element == element and s.param == param]
+        if not found:
+            has = sorted(s.param for s in self._series if s.element == element)
+            raise KeyError(f"series: HEC-HMS writes no {param} for {element!r}"
+                           + (f"; it writes {has}" if has else "; no element of that name writes results"))
+        cum = [s for s in self._series if s.element == element and s.param == "FLOW-CUMULATIVE"]
+        want = found + (cum if param == "FLOW" else [])
+        w = self.windows[k]
+        if k == n - 1:
+            pts = self._last_points
+        else:
+            kept = w.get("results")
+            if kept is None or not Path(kept).is_file():
+                raise ValueError(f"series: window {k}'s results weren't kept; set keep_results = true to read "
+                                 "earlier updates' series")
+            pts = self._points(self._fetch(w["start"], w["end"], Path(kept), want), w["start"], w["end"], want)
+        if (element, param) not in pts:
+            raise RuntimeError(f"series: HEC-HMS wrote no {param} for {element!r} in window {k}")
+        times, values, kind = pts[(element, param)]
+        volume = None
+        if param == "FLOW" and (element, "FLOW-CUMULATIVE") in pts:
+            ct, cv, _ = pts[(element, "FLOW-CUMULATIVE")]
+            t1 = (w["end"] - self.start_datetime).total_seconds()
+            at = np.flatnonzero(ct == t1)
+            if at.size:
+                volume = float(cv[at[0]])
+        return WindowSeries(element, param, (w["start"] - self.start_datetime).total_seconds(),
+                            (w["end"] - self.start_datetime).total_seconds(), times.copy(), values.copy(),
+                            self._units(param), kind, volume)
+
+    # ------------------------------------------------------------ saved runs
+    def save_state(self, folder: str | os.PathLike) -> Path:
+        """Save the run where it stands, so ``load_state`` in another process continues it exactly as this one
+        would go on: the same values from every later update, bit for bit (docs/bmi.md, "Saving and restarting").
+
+        The folder gets ``manifest.json`` (the model's identity, the time, the windows so far, states set but not
+        yet written, and the series each variable came from), ``values.npz`` (every variable's values as they
+        stand, inputs held and running totals among them, and the last update's series), and the state HEC-HMS
+        saved at the last update's end (``<name>.state``, as HEC-HMS wrote it) with its snapshot entry. A folder
+        save_state wrote before is replaced; any other folder must be empty or not exist. Returns the folder."""
+        self._check_open()
+        folder = Path(folder).resolve()
+        if folder.exists():
+            if any(folder.iterdir()) and not (folder / STATE_MANIFEST).is_file():
+                raise FileExistsError(f"save_state: {folder} isn't empty and isn't a saved state")
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True)
+        snapshot = None
+        if self._state is not None:
+            shutil.copy2(self.project.state_file(self._state), folder / f"{self._state}.state")
+            snapshot = self._snapshot(self._state)
+        manifest = {
+            "format": STATE_FORMAT, "hechms_bmi": _version(), "run": self.run,
+            "start": self.start_datetime.isoformat(), "interval_minutes": self._interval, "time_step": self._step,
+            "model": self._identity, "variables": {k: [v.grid, v.units, int(v.value.size)]
+                                                   for k, v in self._vars.items()},
+            "grids": [g.ids for g in self._grids],
+            "time": self._t, "windows_run": self._k, "state": self._state, "snapshot": snapshot,
+            "pending": [[var, i, mm] for (var, i), mm in self._pending.items()],
+            "windows": [{**w, "start": w["start"].isoformat(), "end": w["end"].isoformat(),
+                         **({"results": str(w["results"])} if "results" in w else {})} for w in self.windows],
+            "series": [[e, prm, kind] for (e, prm), (_, _, kind) in self._last_points.items()],
+        }
+        arrays = {f"var.{k}": v.value for k, v in self._vars.items()}
+        for i, (key, (t, v, _)) in enumerate(self._last_points.items()):
+            arrays[f"series.{i}.times"], arrays[f"series.{i}.values"] = t, v
+        np.savez(folder / STATE_VALUES, **arrays)
+        (folder / STATE_MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n")
+        return folder
+
+    def load_state(self, folder: str | os.PathLike) -> None:
+        """Continue a run that ``save_state`` saved, in this freshly initialized model: after ``initialize``, before
+        the first update. The model must be the same: the same .hms, basin, met and gage files as copied, the same
+        run, start, control interval and time step, and the same variables; anything else is refused. The control
+        may end later than the saved run's did, but not before the time saved."""
+        self._check_open()
+        if self._k or self.windows:
+            raise RuntimeError("load_state: after initialize, before the first update")
+        folder = Path(folder).resolve()
+        mf = folder / STATE_MANIFEST
+        if not mf.is_file():
+            raise FileNotFoundError(f"load_state: no {STATE_MANIFEST} in {folder}")
+        man = json.loads(mf.read_text())
+        if man.get("format") != STATE_FORMAT:
+            raise ValueError(f"load_state: saved state format {man.get('format')}, this hechms-bmi reads "
+                             f"{STATE_FORMAT}")
+        here = {"run": self.run, "start": self.start_datetime.isoformat(), "interval_minutes": self._interval,
+                "time_step": self._step}
+        diff = [f"{k} {man.get(k)!r} saved, {v!r} here" for k, v in here.items() if man.get(k) != v]
+        diff += [f"the {k} file differs from the one saved with" for k, h in self._identity.items()
+                 if man["model"].get(k) != h]
+        variables = {k: [v.grid, v.units, int(v.value.size)] for k, v in self._vars.items()}
+        if man["variables"] != variables or man["grids"] != [g.ids for g in self._grids]:
+            diff.append("the variables or their grids differ")
+        if man["time"] > self._end + 1e-6:
+            diff.append(f"the state was saved at {man['time']} s, past this control's end, {self._end} s")
+        if diff:
+            raise ValueError("load_state: not the model the state was saved from: " + "; ".join(diff))
+        state = man["state"]
+        if state is not None:
+            src = folder / f"{state}.state"
+            dst = self.project.state_file(state)
+            dst.parent.mkdir(exist_ok=True)
+            shutil.copy2(src, dst)
+            self._register_snapshot(state, man["snapshot"])
+        with np.load(folder / STATE_VALUES) as z:
+            for k, v in self._vars.items():
+                v.value[...] = z[f"var.{k}"]  # in place: pointers from get_value_ptr stay good
+            points = {(e, prm): (z[f"series.{i}.times"].copy(), z[f"series.{i}.values"].copy(), kind)
+                      for i, (e, prm, kind) in enumerate(man["series"])}
+        self._t = float(man["time"])
+        self._k = int(man["windows_run"])
+        self._state = state
+        self._pending = {(var, int(i)): float(mm) for var, i, mm in man["pending"]}
+        self._last_points = points
+        self.windows = [{**w, "start": datetime.fromisoformat(w["start"]), "end": datetime.fromisoformat(w["end"]),
+                         **({"results": Path(w["results"])} if "results" in w else {})} for w in man["windows"]]
+
+    def _index_file(self) -> Path:
+        return self.project.folder / "basinStates" / f"{self.project.name}.stateIndex"
+
+    def _snapshot(self, name: str) -> list[str] | None:
+        """The state's entry in HEC-HMS's index of saved states (its lines, as HEC-HMS wrote them)."""
+        f = self._index_file()
+        if not f.is_file():
+            return None
+        lines = _lines(f)
+        try:
+            b = find_block(lines, "Snapshot", name)
+        except KeyError:
+            return None
+        return lines[b.start: b.end + 1]
+
+    def _register_snapshot(self, name: str, entry: list[str] | None) -> None:
+        """List a loaded state in HEC-HMS's index of saved states, as HEC-HMS listed it when it saved it."""
+        if not entry:
+            return
+        f = self._index_file()
+        text = f.read_text(errors="replace") if f.is_file() else ""
+        if any(b.kind == "Snapshot" and b.name == name for b in blocks(text.splitlines())):
+            return
+        nl = "\r\n" if "\r\n" in text else "\n"
+        if text and not text.endswith(nl * 2):
+            text += nl if text.endswith(nl) else nl * 2
+        f.write_text(text + nl.join(entry) + nl * 2)
 
     # ---------------------------------------------------------------- finish
     def finalize(self) -> None:

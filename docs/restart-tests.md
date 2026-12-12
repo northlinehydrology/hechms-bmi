@@ -113,6 +113,48 @@ DSS file (precipitation, reference ET, air temperature).
 - **Cost.** 3.9 to 4.2 s a window; 99 to 142 s unbroken for six months, on a Mac under heavy load (load average 100
   to 360).
 
+## Series and saved runs (Dec 12, 2026)
+
+`scripts/series_restart_check.py` checks the two things 0.3.0 adds, on HEC's samples and the Saline-Raisin study's
+Upper Saline model (7 subbasins, 3 reaches, 3 junctions, 2 sewer plant sources and 3 well diversions, hourly,
+gridMET weather on precipitation, temperature and ET gages; `/Users/andrew/repos/saline-raisin-study/data/hms/project`),
+each from its control's start, a day an update (Castro: an hour), on HEC-HMS 4.14's macOS build under Rosetta.
+
+1. **Series.** Each update's `series(element, "FLOW")` for every element, joined over the updates, against one
+   unbroken HEC-HMS run's `FLOW` at every hour; each update's first point against the update before's last; and
+   each update's `volume` (HEC-HMS's `FLOW-CUMULATIVE` at its end) against the trapezoid of its points.
+2. **Saved and continued.** The run stepped through the BMI with inputs set on every third update and held between
+   (rain, air temperature, ET and flow gages, where the run has them), NaN on every seventh (the gage's own series
+   again), and the soil water set after the save's update, so the save carries held inputs and a state not yet
+   written. Saved halfway; the first process's run folder deleted; a new Python process initializes the model,
+   `load_state`s and runs the rest. Every output variable after every update, and every series of every update
+   (times, values, volume), against the same run never stopped, compared with tolerance 0.
+
+| Case | Updates | Saved after | Restarted against the run never stopped | Series joined against one unbroken HEC-HMS run | Volume against trapezoid |
+|---|---|---|---|---|---|
+| Tifton | 30 daily | 15 | **bit-identical** (31,860 values) | all 1,442 points identical | within 3.7e-16 relative |
+| River Bend (reservoir with a pump) | 30 daily | 15 | **bit-identical** (57,660 values) | 4,807 of 5,047 identical; within 3.0e-13 m3 s-1 | within 5.3e-16 |
+| Tenk (gridded rain) | 5 daily | 2 | **bit-identical** (13,076 values) | 1,588 of 1,680 identical; within 5.7e-14 m3 s-1 | within 7.2e-16 |
+| Castro (recording gage) | 7 hourly | 3 | **bit-identical** (10,657 values) | all 756 identical | within 4.0e-16 |
+| Tifton with snow (Hamon ET) | 70 daily, through the melt | 35 | **bit-identical** (211,960 values) | 3,076 of 3,362 identical; within 3.6e-15 m3 s-1 | within 4.3e-16 |
+| Upper Saline (Saline-Raisin study) | 60 daily, Jan-Feb 2013 | 30 | **bit-identical** (956,700 values) | 25,632 of 25,938 identical; within 6.7e-16 m3 s-1 | within 5.6e-16 |
+
+- **A run saved and continued in another process is the run that never stopped,** bit for bit, on every case:
+  flows, stores, depths, snowpack, reservoirs, running totals and every point of every series. Both runs read the
+  same files at every update (the saved state is HEC-HMS's own file, and the inputs are written again from the held
+  values), so nothing is left to round.
+- **The series are HEC-HMS's.** Each update's first point is the last update's last, in every case. Joined, they are
+  the unbroken run's flow, identical where the windowed run is (Tifton, Castro) and otherwise within the single-bit
+  differences the windows themselves have (above).
+- **HEC-HMS 4.14 integrates its flow as a trapezoid.** Over every update and element, `FLOW-CUMULATIVE` equals the
+  trapezoid of the `FLOW` points to rounding: at most 7.2e-16 relative. So a coupling that books the gap between
+  HEC-HMS's volume and the trapezoid of the points it hands on (the HEC-RAS slot's `:shape`) books rounding only.
+- **Without the waiting state the restart is wrong,** as it should be: `tests/test_bmi.py`
+  (`test_save_and_load_continue_bit_for_bit`) drops the soil water set before the save from the loaded model, and
+  the next update's soil water differs; the test would see a save that lost it.
+- **Cost.** Saving and loading copy one state file and the variables (well under a second here). Saline: 64 s for
+  the 60 days unbroken in HEC-HMS; 71 s for the second process's 30 updates, its `initialize` included.
+
 ## Open questions
 
 - Gridded rain set per window (Tenk reads HRAP grids from `hrap.dss`).

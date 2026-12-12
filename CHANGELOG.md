@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+HEC-HMS's hydrograph inside an update, and runs saved and continued in another process.
+
+- `series(element, param="FLOW", window=-1)`, beside the BMI: a series over an update as HEC-HMS computed it, its
+  own points at the control's interval (not resampled), in SI, with times in seconds since the control's start. For
+  `FLOW`, also the outflow volume HEC-HMS integrated over the update (`FLOW-CUMULATIVE`), so a caller can compare it
+  with the points' trapezoid. Instantaneous series include the update's start; period series give one point per
+  step. The last update's are kept in memory; earlier ones are read back from their results with `keep_results`.
+  Returned as a `WindowSeries`.
+- `save_state(folder)` and `load_state(folder)`: the state HEC-HMS saved at the last update's end with its index
+  entry, every variable's values (held inputs and running totals among them), states set but not yet written, the
+  time and the windows. A model initialized afresh that loads them continues bit for bit as the run that never
+  stopped. A state from another model (its `.hms`, basin, met or gage file, run, start, interval, time step or
+  variables) is refused.
+- HEC-HMS 4.14's outflow volume over an update is the trapezoid of its flow points, to rounding (at most 7.2e-16
+  relative on HEC's samples and the Saline-Raisin model).
+- `scripts/series_restart_check.py`: each update's series joined against an unbroken run, the volume against the
+  trapezoid, and a run saved halfway and continued in a new process against the run that never stopped, on HEC's
+  samples and any project (`docs/restart-tests.md`).
+
 ## 0.2.3 (2026-12-12)
 
 Passes CSDMS's BMI conformance tests.

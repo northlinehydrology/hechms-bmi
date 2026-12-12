@@ -27,6 +27,8 @@ m.set_value("atmosphere_water__precipitation_leq-volume_flux", np.array([0.01 / 
 m.update()                        # one day of HEC's own HEC-HMS, from the state it saved last
 q = m.get_value_ptr("element_water__volume_flow_rate")       # each element's outflow, m3 s-1
 recharge = m.get_value_ptr("aquifer_water__recharge_depth_last_update")   # m, per subbasin
+hourly = m.series("Station I")    # the day's hourly flow as HEC-HMS computed it: times (s), values (m3 s-1), volume
+m.save_state("saved/day1")        # load_state in a new model continues the run bit for bit
 m.finalize()
 ```
 
@@ -63,6 +65,12 @@ Outflow volumes agree to 3e-14 relative or better; the reference there is a diff
 cumulative volumes, which rounds. Inputs reach HEC-HMS exactly as set (`tests/test_bmi.py`): 10 mm on a gage over a
 day gave the subbasin 10 mm, a source set to 2 m3 s-1 added 2 m3 s-1, and a diversion set to 0.1 m3 s-1 took it.
 
+A run saved with `save_state` and continued in a new process with `load_state` is the run that never stopped, bit
+for bit, on Tifton, River Bend, Tenk, Castro, Tifton with snow and the Saline-Raisin study's Upper Saline model (up
+to 956,700 values compared; `scripts/series_restart_check.py`, `docs/restart-tests.md`). Each update's `series` is
+HEC-HMS's own hydrograph: joined, it is the unbroken run's, and HEC-HMS's volume over the update is the trapezoid of
+its points to 7e-16.
+
 Restarts through HEC-HMS's saved states match an unbroken run exactly or to the last bit of a double
 (`docs/restart-tests.md`):
 
@@ -96,6 +104,10 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
   runoff, stores, snowpack (water equivalent, liquid water, cold content, snow cover), air temperature, and rain,
   losses, infiltration, ET, percolation, rain and snowmelt reaching the ground, and aquifer recharge over the update;
   reservoir elevation and storage; diversion flows. All in SI, but temperature in degC.
+- **Series over an update,** beside the BMI: `series(element, param)` gives HEC-HMS's own points inside the last
+  update (an outlet's hourly flow over a day, say), unresampled, in SI, and for flow the volume HEC-HMS integrated.
+- **Saving and restarting:** `save_state(folder)` saves the run where it stands; `load_state(folder)` in a model
+  initialized afresh continues it, bit for bit as the run that never stopped.
 - **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.
   A window with an `ERROR` in HEC-HMS's log stops the model.
 
@@ -165,6 +177,7 @@ uv sync
 uv run pytest                     # project files; HEC-HMS tests where HEC-HMS and its samples are present
 uv run python scripts/bmi_check.py tifton castro tenk river_bend
 uv run python scripts/restart_test.py tifton castro tenk river_bend
+uv run python scripts/series_restart_check.py tifton river_bend tenk castro tifton_snow
 uv run python tools/bmi_conformance.py tifton    # CSDMS's BMI conformance tests (bmi-tester), every stage
 uv run python scripts/read_source.py
 uv run python scripts/probe_keywords.py
@@ -184,7 +197,8 @@ the wrapper refuses).
 
 - `src/hechms_bmi/`: `bmi.py` (`HecHmsBmi`), `engine.py` (the HEC-HMS session), `jython/session.py` (the script
   that runs inside HEC-HMS), `project.py` (HEC-HMS's text files: control, run, gages, states).
-- `scripts/`: the BMI against unbroken runs (`bmi_check.py`), the restart tests (`restart_test.py`), where each input
+- `scripts/`: the BMI against unbroken runs (`bmi_check.py`), the restart tests (`restart_test.py`), series over
+  updates and runs saved and continued in a new process (`series_restart_check.py`), where each input
   is read (`read_source.py`), and which spellings HEC-HMS takes in its files (`probe_keywords.py`).
 - `docs/`: the BMI (`bmi.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
 
