@@ -27,6 +27,7 @@ m.set_value("atmosphere_water__precipitation_leq-volume_flux", np.array([0.01 / 
 m.update()                        # one day of HEC's own HEC-HMS, from the state it saved last
 q = m.get_value_ptr("element_water__volume_flow_rate")       # each element's outflow, m3 s-1
 recharge = m.get_value_ptr("aquifer_water__recharge_depth_last_update")   # m, per subbasin
+hourly = m.series("Station I")    # the day's hourly flow as HEC-HMS computed it: times (s), values (m3 s-1), volume
 m.finalize()
 ```
 
@@ -96,6 +97,8 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
   runoff, stores, snowpack (water equivalent, liquid water, cold content, snow cover), air temperature, and rain,
   losses, infiltration, ET, percolation, rain and snowmelt reaching the ground, and aquifer recharge over the update;
   reservoir elevation and storage; diversion flows. All in SI, but temperature in degC.
+- **Series over an update,** beside the BMI: `series(element, param)` gives HEC-HMS's own points inside the last
+  update (an outlet's hourly flow over a day, say), unresampled, in SI, and for flow the volume HEC-HMS integrated.
 - **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.
   A window with an `ERROR` in HEC-HMS's log stops the model.
 

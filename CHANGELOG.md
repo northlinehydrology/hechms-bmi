@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `series(element, param="FLOW", window=-1)`, beside the BMI: a series over an update as HEC-HMS computed it, its
+  own points at the control's interval (not resampled), in SI, with times in seconds since the control's start. For
+  `FLOW`, also the outflow volume HEC-HMS integrated over the update (`FLOW-CUMULATIVE`), so a caller can compare it
+  with the points' trapezoid. Instantaneous series include the update's start; period series give one point per
+  step. The last update's are kept in memory; earlier ones are read back from their results with `keep_results`.
+  Returned as a `WindowSeries`.
+- HEC-HMS 4.14's outflow volume over an update is the trapezoid of its flow points, to rounding (at most 4e-16
+  relative on HEC's samples and the Saline-Raisin model).
+
 ## 0.2.3 (2026-12-12)
 
 Passes CSDMS's BMI conformance tests.

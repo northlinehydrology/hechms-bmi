@@ -10,6 +10,8 @@ precipitation, air temperature and evapotranspiration gages its met model uses, 
 diversions use. It adds no elements and
 changes no methods. In its working copy it changes only what stepping needs: the run's window, its saved states,
 the DSS file results go to, and, once an input is set, where that gage's series is read from.
+
+Beside the BMI, ``series`` gives a series over the last update as HEC-HMS computed it (its own points, in SI).
 """
 
 from __future__ import annotations
@@ -157,6 +159,29 @@ class _Series:
     offset: float = 0.0  # to SI, after the factor (temperatures)
 
 
+@dataclass(frozen=True)
+class WindowSeries:
+    """One HEC-HMS series over one update, as HEC-HMS computed it (``HecHmsBmi.series``).
+
+    ``times`` are seconds since the control's start (the BMI's time), ``values`` the series in SI at those times,
+    HEC-HMS's own points at its control interval, not resampled. An instantaneous series (``kind`` ``INST-VAL``:
+    flows, stores) has a point at the update's start and one at each step to its end; a period series (``PER-CUM``,
+    ``PER-AVER``: depths over each step, air temperature) has one per step, each labelled at its step's end.
+    ``volume`` (m3), for ``FLOW``, is the outflow volume over the update as HEC-HMS integrated it (its
+    ``FLOW-CUMULATIVE`` at the update's end, as ``element_water__flow_volume_last_update`` gives it); None for
+    other series or an element that writes no cumulative volume. NaN where HEC-HMS wrote a missing value."""
+
+    element: str
+    param: str
+    start: float  # s, the update's start
+    end: float    # s, its end
+    times: np.ndarray
+    values: np.ndarray
+    units: str
+    kind: str
+    volume: float | None = None
+
+
 @dataclass
 class _Gage:
     name: str
@@ -251,6 +276,7 @@ class HecHmsBmi(Bmi):
         self._k = 0
         self._state: str | None = None
         self._pending: dict[tuple[str, int], float] = {}
+        self._last_points: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, str]] = {}
         self.windows: list[dict] = []
         self._define()
         self._open = True
@@ -428,6 +454,8 @@ class HecHmsBmi(Bmi):
 
     @staticmethod
     def _units(param: str) -> str:
+        if param == "FLOW-CUMULATIVE":
+            return "m3"
         if param.startswith("FLOW"):
             return "m3 s-1"
         if param == "STORAGE":
@@ -549,15 +577,41 @@ class HecHmsBmi(Bmi):
             fh.write(nl.join(lines) + nl)
         self._pending.clear()
 
-    def _read(self, start: datetime, end: datetime) -> None:
-        t0, t1 = hec_minutes(start), hec_minutes(end)
+    def _fetch(self, start: datetime, end: datetime, run_dss: Path, series: list[_Series]) -> dict[str, dict]:
+        """The window's records of ``series``: the run's from ``run_dss``, the met model's from its own DSS file."""
         got: dict[str, dict] = {}
-        run_paths = [s.path for s in self._series if s.dss == "run"]
-        met_paths = [s.path for s in self._series if s.dss == "met"]
+        run_paths = [s.path for s in series if s.dss == "run"]
+        met_paths = [s.path for s in series if s.dss == "met"]
         if run_paths:
-            got.update(self.engine.read(self.project.folder / RUN_DSS, run_paths))
+            got.update(self.engine.read(run_dss, run_paths))
         if met_paths:
             got.update(self.engine.read(self._met_dss, met_paths, dss_time(start), dss_time(end)))
+        return got
+
+    def _points(self, got: dict[str, dict], start: datetime, end: datetime,
+                series: list[_Series]) -> dict[tuple[str, str], tuple[np.ndarray, np.ndarray, str]]:
+        """Each series' points in the window, as (seconds since the control's start, SI values, HEC-DSS type):
+        instantaneous ones from its start to its end, period ones after its start (a period labelled at the
+        window's start is the window before's)."""
+        t0, t1 = hec_minutes(start), hec_minutes(end)
+        origin = hec_minutes(self.start_datetime)
+        out = {}
+        for s in series:
+            rec = got.get(s.path)
+            if rec is None:
+                continue
+            kind = str(rec.get("type", "")).upper()
+            lo = t0 + 1 if kind.startswith("PER") else t0
+            pts = [(t, v) for t, v in zip(rec["times"], rec["values"]) if lo <= t <= t1]
+            times = np.array([(t - origin) * 60.0 for t, _ in pts], dtype=np.float64)
+            vals = np.array([np.nan if v is None else v for _, v in pts], dtype=np.float64) * s.factor + s.offset
+            out[(s.element, s.param)] = (times, vals, kind)
+        return out
+
+    def _read(self, start: datetime, end: datetime) -> None:
+        t0, t1 = hec_minutes(start), hec_minutes(end)
+        got = self._fetch(start, end, self.project.folder / RUN_DSS, self._series)
+        self._last_points = self._points(got, start, end, self._series)
         for name, where in self._where.items():
             _, _, how = _RESULTS[where[0][1].param]
             var = self._vars[name]
@@ -603,6 +657,54 @@ class HecHmsBmi(Bmi):
 
     def get_time_units(self) -> str:
         return "s"
+
+    # ------------------------------------------------------- series over an update
+    def series(self, element: str, param: str = "FLOW", window: int = -1) -> WindowSeries:
+        """A series over one update as HEC-HMS computed it: its own points at the control's interval, in SI.
+
+        ``element`` is the HEC-HMS element (an outlet, a junction, a subbasin...), ``param`` the HEC-HMS parameter
+        (``FLOW``, ``FLOW-BASE``, ``STORAGE-SOIL``, ``PRECIP-INC``...: any the BMI's variables come from, where this
+        element writes it). ``window`` indexes ``self.windows``: -1, the last update, is always kept; an earlier one
+        is read back from its results file, which needs ``keep_results = true``. For ``FLOW``, ``volume`` is
+        HEC-HMS's own outflow volume over the update; the trapezoid of the points is the caller's to compare with it
+        (docs/bmi.md, "Series over an update")."""
+        self._check_open()
+        if not self.windows:
+            raise RuntimeError("series: no update yet")
+        n = len(self.windows)
+        k = window + n if window < 0 else window
+        if not 0 <= k < n:
+            raise IndexError(f"series: window {window}, but there have been {n} updates")
+        param = param.upper()
+        found = [s for s in self._series if s.element == element and s.param == param]
+        if not found:
+            has = sorted(s.param for s in self._series if s.element == element)
+            raise KeyError(f"series: HEC-HMS writes no {param} for {element!r}"
+                           + (f"; it writes {has}" if has else "; no element of that name writes results"))
+        cum = [s for s in self._series if s.element == element and s.param == "FLOW-CUMULATIVE"]
+        want = found + (cum if param == "FLOW" else [])
+        w = self.windows[k]
+        if k == n - 1:
+            pts = self._last_points
+        else:
+            kept = w.get("results")
+            if kept is None or not Path(kept).is_file():
+                raise ValueError(f"series: window {k}'s results weren't kept; set keep_results = true to read "
+                                 "earlier updates' series")
+            pts = self._points(self._fetch(w["start"], w["end"], Path(kept), want), w["start"], w["end"], want)
+        if (element, param) not in pts:
+            raise RuntimeError(f"series: HEC-HMS wrote no {param} for {element!r} in window {k}")
+        times, values, kind = pts[(element, param)]
+        volume = None
+        if param == "FLOW" and (element, "FLOW-CUMULATIVE") in pts:
+            ct, cv, _ = pts[(element, "FLOW-CUMULATIVE")]
+            t1 = (w["end"] - self.start_datetime).total_seconds()
+            at = np.flatnonzero(ct == t1)
+            if at.size:
+                volume = float(cv[at[0]])
+        return WindowSeries(element, param, (w["start"] - self.start_datetime).total_seconds(),
+                            (w["end"] - self.start_datetime).total_seconds(), times.copy(), values.copy(),
+                            self._units(param), kind, volume)
 
     # ---------------------------------------------------------------- finish
     def finalize(self) -> None:

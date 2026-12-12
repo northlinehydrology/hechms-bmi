@@ -140,6 +140,42 @@ antecedent temperature indexes) are in the state HEC-HMS saves, and windows star
 through accumulation and melt (`docs/restart-tests.md`). The temperature it melts by is the met model's air
 temperature: from a gage, it is an input.
 
+## Series over an update
+
+A BMI variable holds one value per node at one time, so the variables give a flow at the update's end. A coupling
+that needs the hydrograph inside the update (HEC-HMS's hourly flow at another model's boundary, say) asks for it
+beside the BMI:
+
+```python
+s = m.series("Station I")                # the last update's FLOW at Station I
+s.times                                  # s since the control's start: the update's start, then each step to its end
+s.values                                 # m3 s-1, HEC-HMS's own points, not resampled
+s.volume                                 # m3, HEC-HMS's own outflow volume over the update (FLOW-CUMULATIVE)
+m.series("74006", "PRECIP-INC")          # any series a variable comes from, for an element that writes it
+m.series("Station I", window=3)          # an earlier update's, read back from its results (keep_results = true)
+```
+
+`series(element, param="FLOW", window=-1)` returns a `WindowSeries`: `element`, `param`, `start` and `end` (s), `times`,
+`values` (SI, as the variable from the same HEC-HMS series: m3 s-1, m, m3, degC), `units`, `kind` (HEC-DSS's type)
+and `volume`.
+
+- **The points are HEC-HMS's,** at the control's interval, read from the window's results as HEC-HMS wrote them
+  and converted to SI like the variables. Nothing is interpolated or resampled.
+- **Instantaneous series** (`INST-VAL`: flows, stores) have a point at the update's start and one at each step to its
+  end: 25 points for a day of hourly steps. An update's first point is the update before's last, bit for bit.
+- **Period series** (`PER-CUM`, `PER-AVER`: depths over each step, air temperature) have one point per step, labelled
+  at the step's end: 24 for a day of hourly steps. Their sum (depths) is the variable's `_last_update` total.
+- **`volume`** is given for `FLOW` at an element that writes `FLOW-CUMULATIVE`: the volume HEC-HMS integrated over
+  the update, the value of `element_water__flow_volume_last_update`. Following the rule that a volume is HEC-HMS's
+  own, the wrapper gives it as HEC-HMS computed it and leaves the comparison with the points to the caller. HEC-HMS
+  4.14 integrates its flow as a trapezoid over each step: on Tifton, River Bend, Tenk, Castro and the Saline-Raisin
+  model, the volume and the trapezoid of the points agree to rounding (`docs/restart-tests.md`, "Series and saved
+  runs").
+- `window=-1` (the last update) is always there. Earlier ones are read back from the results file each window kept,
+  so they need `keep_results = true`; the series of the last update is held in memory and nothing more, however
+  long the run.
+- An element and parameter the run doesn't write is a `KeyError` that lists what the element does write.
+
 ## Not supported yet
 
 - Gridded temperature-index snow (`Gridded Temperature Index`) and gridded air temperature or ET: not tested.
