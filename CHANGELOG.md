@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2 (2026-12-11)
+
+Lighter long reads.
+
+- `Engine.read(..., arrays=True)` returns each series' times as an int64 numpy array and its values as a float64
+  one, with NaN where HEC-DSS's value is missing (None in the lists). Reading the 475 result series of a 2013-2026
+  hourly study (57.6 million values) in one call peaked at 0.95 GB in Python, against 4.5 GB as lists; the values
+  are the same doubles.
+- Both forms decode the session's series file one series at a time, rather than holding the whole file in memory
+  first.
+
 ## 0.2.1 (2026-12-11)
 
 Long series through the engine's session, from a 2013-2026 hourly study whose writes stalled and whose reads ran
