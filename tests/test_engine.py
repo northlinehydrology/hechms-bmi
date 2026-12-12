@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+import numpy as np
 import pytest
 
 from hechms_bmi.engine import Engine
@@ -138,6 +139,11 @@ def test_long_reads_fit_a_small_heap(small_engine, tmp_path):
     for path, (times, values) in want.items():
         assert got[path]["times"] == times
         assert got[path]["values"] == values  # exact: None where missing, the same doubles elsewhere
+    arr = _bounded(lambda: small_engine.read(dss, list(want), arrays=True), 300, small_engine)
+    for path, (times, values) in want.items():
+        assert arr[path]["times"].tolist() == times
+        v = arr[path]["values"]
+        assert [None if x != x else x for x in v.tolist()] == values  # NaN where missing, the same doubles elsewhere
     # a window of the same series, by HEC-DSS time
     win = _bounded(lambda: small_engine.read(dss, ["//S3/FLOW//1HOUR/R/"], "01JUL2020 0100", "02JUL2020 2400"),
                    60, small_engine)["//S3/FLOW//1HOUR/R/"]
@@ -157,6 +163,7 @@ def test_answer_found_after_hec_dss_text():
 
 
 def test_series_file_round_trip():
+    import io
     import struct
 
     from hechms_bmi.engine import UNDEFINED, pack, unpack
@@ -167,11 +174,22 @@ def test_series_file_round_trip():
     assert buf[:4] == struct.pack(">i", -5) and buf[16:24] == struct.pack(">d", 0.1)
     assert buf[24:32] == struct.pack(">d", UNDEFINED)
     two = buf + pack([7], [float("inf")])
-    got = unpack(two, [["/A/B/C//1HOUR/F/", {"nt": 4, "nv": 4, "units": "MM", "type": "PER-CUM", "interval": 60}],
-                       ["/A/X/C//1HOUR/F/", {"nt": 1, "nv": 1, "units": "MM", "type": "PER-CUM", "interval": 60}]])
+    layout = [["/A/B/C//1HOUR/F/", {"nt": 4, "nv": 4, "units": "MM", "type": "PER-CUM", "interval": 60}],
+              ["/A/X/C//1HOUR/F/", {"nt": 1, "nv": 1, "units": "MM", "type": "PER-CUM", "interval": 60}]]
+    got = unpack(io.BytesIO(two), layout)
     a = got["/A/B/C//1HOUR/F/"]
     assert a["times"] == times and a["values"] == [0.1, None, None, 1e-300] and a["units"] == "MM"
     assert got["/A/X/C//1HOUR/F/"]["values"] == [float("inf")]
+    arr = unpack(io.BytesIO(two), layout, arrays=True)["/A/B/C//1HOUR/F/"]
+    assert arr["times"].dtype == np.int64 and arr["values"].dtype == np.float64
+    assert arr["times"].tolist() == times and arr["units"] == "MM"
+    assert np.array_equal(arr["values"], [0.1, np.nan, np.nan, 1e-300], equal_nan=True)
+    from hechms_bmi.engine import EngineError
+
+    with pytest.raises(EngineError):
+        unpack(io.BytesIO(two[:-1]), layout)
+    with pytest.raises(EngineError):
+        unpack(io.BytesIO(two + b"x"), layout)
     with pytest.raises(ValueError):
         pack([2**31], [1.0])
     with pytest.raises(ValueError):

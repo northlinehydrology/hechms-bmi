@@ -142,6 +142,9 @@ with Engine("/Applications/HEC-HMS-4.14.app") as hms:    # or the Linux folder h
 
 `read` and `write` take series of any length (14 years of hourly values is routine): their values go between Python
 and HEC-HMS through a file in a temporary folder the engine keeps for its session, not through the session's pipe.
+For long reads, `hms.read(dss, paths, arrays=True)` gives numpy arrays (int64 times, float64 values with NaN where
+missing) instead of lists, in about a fifth of the memory: a 14-year hourly study's 475 result series (57.6 million
+values) took 0.95 GB as arrays and 4.5 GB as lists.
 
 ## Install
 
