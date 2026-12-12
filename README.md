@@ -28,6 +28,7 @@ m.update()                        # one day of HEC's own HEC-HMS, from the state
 q = m.get_value_ptr("element_water__volume_flow_rate")       # each element's outflow, m3 s-1
 recharge = m.get_value_ptr("aquifer_water__recharge_depth_last_update")   # m, per subbasin
 hourly = m.series("Station I")    # the day's hourly flow as HEC-HMS computed it: times (s), values (m3 s-1), volume
+m.save_state("saved/day1")        # load_state in a new model continues the run bit for bit
 m.finalize()
 ```
 
@@ -99,6 +100,8 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
   reservoir elevation and storage; diversion flows. All in SI, but temperature in degC.
 - **Series over an update,** beside the BMI: `series(element, param)` gives HEC-HMS's own points inside the last
   update (an outlet's hourly flow over a day, say), unresampled, in SI, and for flow the volume HEC-HMS integrated.
+- **Saving and restarting:** `save_state(folder)` saves the run where it stands; `load_state(folder)` in a model
+  initialized afresh continues it, bit for bit as the run that never stopped.
 - **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.
   A window with an `ERROR` in HEC-HMS's log stops the model.
 

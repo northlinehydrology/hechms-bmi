@@ -3,6 +3,7 @@ and its samples (conftest.py)."""
 
 from __future__ import annotations
 
+import shutil
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -363,3 +364,112 @@ def test_series_without_inputs_is_the_unbroken_runs(engine, sample):
         assert len(vals) == 3 * 24 + 1
         assert np.array_equal(np.array(vals), ref[: len(vals)]), e
 
+
+def _everything(m: HecHmsBmi) -> dict[str, np.ndarray]:
+    out = {n: m.get_value_ptr(n).copy() for n in m.get_output_var_names()}
+    for e, prm in sorted(m._last_points):
+        s = m.series(e, prm)
+        out[f"{e}|{prm}|t"], out[f"{e}|{prm}|v"] = s.times, s.values
+        out[f"{e}|{prm}|vol"] = np.array([np.nan if s.volume is None else s.volume])
+    return out
+
+
+def _same(a: dict, b: dict) -> bool:
+    return a.keys() == b.keys() and all(np.array_equal(a[k], b[k], equal_nan=True) for k in a)
+
+
+def _schedule(m: HecHmsBmi, k: int) -> None:
+    """Rain set on the first update and held, the gage's own again on the fourth; soil water set before the third."""
+    if k == 0:
+        m.set_value(INPUT_RAIN, np.array([0.015 / 86400]))
+    if k == 2:
+        m.set_value("soil_water__depth", m.get_value_ptr("soil_water__depth") * 0.8)
+    if k == 3:
+        m.set_value(INPUT_RAIN, np.array([np.nan]))
+
+
+def test_save_and_load_continue_bit_for_bit(sample, tmp_path):
+    """Saved after two updates, with rain held and a soil water state set but not yet written, and loaded into a
+    new model in a new run folder: the last two updates give the straight run's every value and series, bit for
+    bit. Without the state that was set, they don't."""
+    prj = _tifton(sample)
+    straight = _model(prj, run_dir="straight")
+    rows = []
+    for k in range(4):
+        _schedule(straight, k)
+        straight.update()
+        rows.append(_everything(straight))
+    straight.finalize()
+
+    first = _model(prj, run_dir="first")
+    for k in range(2):
+        _schedule(first, k)
+        first.update()
+        assert _same(_everything(first), rows[k])
+    _schedule(first, 2)  # set before the save: carried, written by the next update
+    saved = first.save_state(tmp_path / "saved")
+    first.finalize()
+    shutil.rmtree(first.run_dir)
+    assert sorted(p.name for p in saved.iterdir()) == ["bmi_w00001.state", "manifest.json", "values.npz"]
+
+    second = _model(prj, run_dir="second")
+    ptr = second.get_value_ptr("element_water__volume_flow_rate")
+    second.load_state(saved)
+    assert second.get_current_time() == 2 * 86400 and len(second.windows) == 2
+    assert ptr is second.get_value_ptr("element_water__volume_flow_rate")
+    assert np.array_equal(ptr, rows[1]["element_water__volume_flow_rate"])
+    assert second.get_value_ptr(INPUT_RAIN)[0] == 0.015 / 86400
+    assert second.series("Station I").volume == rows[1]["Station I|FLOW|vol"][0]
+    for k in (2, 3):
+        if k == 3:
+            _schedule(second, k)
+        second.update()
+        assert _same(_everything(second), rows[k]), k
+    second.finalize()
+
+    # the same, but losing the state set before the save: the test would see it
+    third = _model(prj, run_dir="third")
+    third.load_state(saved)
+    third._pending.clear()
+    third.update()
+    assert not np.array_equal(third.get_value_ptr("soil_water__depth"), rows[2]["soil_water__depth"])
+    third.finalize()
+
+
+def test_load_state_refuses(sample, tmp_path):
+    """A saved state loads only before the first update, and only into the model it came from."""
+    prj = _tifton(sample, days=2)
+    m = _model(prj, run_dir="a")
+    m.update()
+    saved = m.save_state(tmp_path / "saved")
+    with pytest.raises(RuntimeError, match="before the first update"):
+        m.load_state(saved)
+    m.finalize()
+    (tmp_path / "junk").mkdir()
+    (tmp_path / "junk" / "x").write_text("x")
+    other = _model(prj, run_dir="b")
+    with pytest.raises(FileExistsError):
+        other.save_state(tmp_path / "junk")
+    other.finalize()
+    basin = prj.folder / "Tifton.basin"
+    basin.write_text(basin.read_text().replace("Description:", "Description: changed", 1))
+    changed = _model(prj, run_dir="c")
+    with pytest.raises(ValueError, match="basin file differs"):
+        changed.load_state(saved)
+    changed.finalize()
+
+
+def test_save_before_the_first_update(sample, tmp_path):
+    """A state saved before any update loads as the start: the run is as if nothing had been loaded."""
+    prj = _tifton(sample, days=2)
+    a = _model(prj, run_dir="a")
+    saved = a.save_state(tmp_path / "saved")
+    assert not list(saved.glob("*.state"))
+    a.update()
+    want = _everything(a)
+    a.finalize()
+    b = _model(prj, run_dir="b")
+    b.load_state(saved)
+    b.update()
+    assert _same(_everything(b), want)
+    b.finalize()

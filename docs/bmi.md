@@ -176,6 +176,40 @@ and `volume`.
   long the run.
 - An element and parameter the run doesn't write is a `KeyError` that lists what the element does write.
 
+## Saving and restarting
+
+`save_state(folder)` saves the run where it stands; `load_state(folder)`, in a model initialized afresh from the
+same configuration (in another process, a day or a year later), continues it. The run continued gives every later
+update's values and series bit for bit as the run that never stopped (`docs/restart-tests.md`):
+
+```python
+m.save_state("saved/day40")              # after any update (or before the first)
+m.finalize()
+
+m = HecHmsBmi()
+m.initialize("tifton.toml")              # a new run_dir is fine; the old one isn't needed
+m.load_state("saved/day40")              # after initialize, before the first update
+m.update()                               # day 41, as the run that never stopped had it
+```
+
+The folder holds:
+
+| File | What |
+|---|---|
+| `<name>.state` | the state HEC-HMS saved at the last update's end, as HEC-HMS wrote it (its stores, transforms' queues, routing, reservoirs, snowpack) |
+| `manifest.json` | the model's identity (SHA-256 of the `.hms`, basin, met and gage files as copied, before the wrapper edits any; the run, start, control interval and time step; the variables and their grids), the time, the number of updates, the state's name and its entry in HEC-HMS's index of saved states, subbasin states set since the last update and not yet written, and the windows so far |
+| `values.npz` | every variable as it stands, float64: the outputs at the last update's end, the running totals and the last update's totals, and the inputs held (each gage's value, or NaN for its own series); and the last update's series |
+
+What `load_state` does: it puts the state file in the working copy's `basinStates/` and lists it in HEC-HMS's index
+of saved states, as HEC-HMS listed it; sets every variable's values in place (arrays from `get_value_ptr` stay
+good); and sets the time, the windows and the states waiting to be written. The next update writes the held inputs
+and the waiting states and starts from the saved state, as the run that never stopped would have.
+
+It refuses a state from another model: a different `.hms`, basin, met or gage file, run, start, interval or time step,
+or different variables. The input data the gages read (DSS files) are not hashed: they are the caller's, and they
+can be large. A control that ends later than the saved run's is fine (a run continued further); one that ends
+before the saved time is refused.
+
 ## Not supported yet
 
 - Gridded temperature-index snow (`Gridded Temperature Index`) and gridded air temperature or ET: not tested.
