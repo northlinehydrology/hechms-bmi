@@ -103,6 +103,7 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
 - **Outputs** are what the run writes: each element's flow and outflow volume; each subbasin's baseflow, direct
   runoff, stores, snowpack (water equivalent, liquid water, cold content, snow cover), air temperature, and rain,
   losses, infiltration, ET, percolation, rain and snowmelt reaching the ground, and aquifer recharge over the update;
+  each groundwater layer's percolation, lateral outflow and baseflow;
   reservoir elevation and storage; diversion flows. All in SI, but temperature in degC.
 - **Series over an update,** beside the BMI: `series(element, param)` gives HEC-HMS's own points inside the last
   update (an outlet's hourly flow over a day, say), unresampled, in SI, and for flow the volume HEC-HMS integrated.
@@ -199,7 +200,8 @@ the wrapper refuses).
   that runs inside HEC-HMS), `project.py` (HEC-HMS's text files: control, run, gages, states).
 - `scripts/`: the BMI against unbroken runs (`bmi_check.py`), the restart tests (`restart_test.py`), series over
   updates and runs saved and continued in a new process (`series_restart_check.py`), where each input
-  is read (`read_source.py`), and which spellings HEC-HMS takes in its files (`probe_keywords.py`).
+  is read (`read_source.py`), which spellings HEC-HMS takes in its files (`probe_keywords.py`), and groundwater
+  layer 2 as a pass-through to a groundwater model (`gw_pass_through.py`).
 - `docs/`: the BMI (`bmi.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
 
 ## License

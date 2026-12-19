@@ -158,6 +158,48 @@ project the tests use from them.
   `Melt Rate ATI` and `SWE` (mm), closed by `End Snow Pack;` (HEC-HMS's semicolon). The transform's queue and the
   baseflow stay at the subbasin. Setting a soil moisture store with bands means setting it in every band.
 
+## Groundwater layers (Dec 18, 2026)
+
+Found on copies of Tifton, six months, soil moisture accounting with two groundwater layers and a linear reservoir
+baseflow for each (`scripts/gw_pass_through.py`).
+
+- **What a subbasin writes.** With soil moisture accounting, every subbasin writes, per step: `PERC-SOIL` (soil to
+  layer 1), `PERC-GW-1` (layer 1 to layer 2), `PERC-GW-2` (out of layer 2, leaving HEC-HMS), `OUTFLOW-GW-1` and
+  `OUTFLOW-GW-2` (each layer's lateral outflow, into its baseflow reservoir), all `PER-CUM`; `STORAGE-GW-1` and
+  `STORAGE-GW-2` (`INST-VAL`); and `FLOW-BASE-1`, `FLOW-BASE-2` (each layer's linear reservoir) beside `FLOW-BASE`.
+  `PERC-GW-2` and `AQUIFER RECHARGE` are the same series, value for value.
+- **Each layer closes.** Over the six months, a layer's storage change is its inflow less its percolation and
+  outflow to within 2e-16 in (layer 1: `PERC-SOIL`; layer 2: `PERC-GW-1`). Period series start one step after the
+  run's start (a value at the start is the step before's, and isn't written); instantaneous ones at the start.
+- **No `ET-SOIL`.** HEC-HMS 4.14 wrote no `ET-SOIL` on Tifton, with its simple canopy or with `Canopy: None`. The
+  soil's ET is in `ET-CANOPY`: over the six months, `ET-CANOPY` (18.7267 in) is the canopy's own balance
+  (`PRECIP-INC` less `EXCESS-CANOPY` less the change in `STORAGE-CANOPY`: 6.7415 in) plus the soil's (`INFILTRATION`
+  less `PERC-SOIL` less the change in `STORAGE-SOIL`: 11.9851 in), to the last digit. The wrapper still maps
+  `ET-SOIL` for a project that writes it.
+- **Limits on a layer's parameters.** In an English project HEC-HMS 4.14 refuses a layer 2 maximum percolation
+  above 19.68 in/hr (500 mm/hr; `ERROR 42003`), a storage above 59.05 in (1500 mm; `ERROR 42001`) and a routing
+  coefficient above 10000 hr (`ERROR 42005`). A storage of 0 is refused too (`WARNING 42014`, no percolation or
+  outflow computed for the layer, then `ERROR 41864`). A baseflow method with fewer layers than soil moisture
+  accounting has is refused (`ERROR 41866`), so layer 2 keeps a linear reservoir.
+- **Layer 2 as a pass-through.** Set to percolate at 19.68 in/hr with a 10000 hr routing coefficient, empty at the
+  start, layer 2 is accepted with no warning and passes on what layer 1 percolates into it:
+
+  | Layer 2 storage | `PERC-GW-1` (in) | `PERC-GW-2` (in) | `OUTFLOW-GW-2` (in) | Share to the aquifer | `FLOW-BASE-2` max (cfs) |
+  |---|---|---|---|---|---|
+  | HEC's Tifton (24 in, no deep percolation, 500 hr) | 0.8040 | 0 | 1.214 | 0 | 20 |
+  | 24 in | 0.8080 | 0.8079 | 9.9e-05 | 0.99988 | 1.1e-03 |
+  | 5 in | 0.8080 | 0.8080 | 3.0e-05 | 0.99996 | 3.3e-04 |
+  | 1 in | 0.8078 | 0.8078 | 2.2e-05 | 0.99997 | 2.4e-04 |
+  | 0.1 in | 0.8058 | 0.8058 | 2.0e-05 | 0.99997 | 2.2e-04 |
+  | 0.01 in | 0.7849 | 0.7849 | 2.0e-05 | 0.99997 | 2.2e-04 |
+
+  Layer 2's baseflow is never exactly zero: HEC-HMS takes lateral outflow from whatever the layer holds, and it holds
+  about 0.0016 in at most however small its capacity. Below about an inch of storage the leak stops falling
+  (2e-5 in in six months, 3e-5 of what entered the layer), and layer 1 percolates less, because its percolation
+  falls as layer 2 fills (3% less at 0.01 in). About an inch is where both are smallest. Layer 2's storage can read
+  above a tiny capacity (0.0016 in against 0.0001 in) without a warning. A coupled model that sends `PERC-GW-2` to
+  a groundwater model should carry `OUTFLOW-GW-2` too (it reaches the river as baseflow), so nothing is lost.
+
 ## Results
 
 - **Where.** Element results go to the run's DSS file (`DSS File:` in the run), path `//<element>/<parameter>/<block

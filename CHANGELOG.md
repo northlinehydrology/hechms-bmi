@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+Soil moisture accounting's groundwater layers, term by term.
+
+- New outputs on subbasins, each layer's over each update and since the first, in m:
+  `groundwater_layer_1_water__percolation_depth` and `groundwater_layer_2_water__percolation_depth` (`PERC-GW-1`,
+  `PERC-GW-2`), `groundwater_layer_1_water__outflow_depth` and `groundwater_layer_2_water__outflow_depth`
+  (`OUTFLOW-GW-1`, `OUTFLOW-GW-2`); and each layer's baseflow at the update's end, in m3 s-1:
+  `groundwater_layer_1_water__baseflow_volume_flow_rate`, `groundwater_layer_2_water__baseflow_volume_flow_rate`
+  (`FLOW-BASE-1`, `FLOW-BASE-2`). With them each layer's balance closes over every update.
+- `PERC-GW-2` is `AQUIFER RECHARGE`, value for value, so `groundwater_layer_2_water__percolation_depth` equals
+  `aquifer_water__recharge_depth`.
+- HEC-HMS 4.14 writes no `ET-SOIL` on HEC's samples: the soil's ET is in `ET-CANOPY`
+  (`canopy_water__evaporation_depth`), to the last digit on Tifton.
+- Layer 2 as a pass-through to a groundwater model, on Tifton: HEC-HMS's limits (500 mm/hr percolation, 1500 mm
+  storage, 10000 hr routing), and what it does at them: 99.997% of layer 2's inflow leaves as aquifer recharge, and
+  its baseflow is small but never zero (`docs/hechms-notes.md`, "Groundwater layers"; `scripts/gw_pass_through.py`).
+
 ## 0.3.0 (2026-12-12)
 
 HEC-HMS's hydrograph inside an update, and runs saved and continued in another process.
