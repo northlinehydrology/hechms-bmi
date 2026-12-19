@@ -97,11 +97,14 @@ Each is present if the run writes the HEC-HMS series it comes from. Values on el
 | `land_surface_water__loss_depth` | subbasins | m | `PRECIP-LOSS` |
 | `soil_surface_water__infiltration_depth` | subbasins | m | `INFILTRATION` |
 | `land_surface_water__potential_evapotranspiration_depth` | subbasins | m | `ET-POTENTIAL` |
-| `canopy_water__evaporation_depth` | subbasins | m | `ET-CANOPY` |
+| `canopy_water__evaporation_depth` | subbasins | m | `ET-CANOPY`: with soil moisture accounting this holds the soil's ET as well as the canopy's (HEC-HMS 4.14 writes no `ET-SOIL` then; `docs/hechms-notes.md`, "Groundwater layers") |
 | `land_surface_depression_water__evaporation_depth` | subbasins | m | `ET-SURFACE` |
-| `soil_water__evapotranspiration_depth` | subbasins | m | `ET-SOIL` |
+| `soil_water__evapotranspiration_depth` | subbasins | m | `ET-SOIL`, where the run writes it (HEC's samples don't) |
 | `soil_water__percolation_depth` | subbasins | m | `PERC-SOIL` |
 | `aquifer_water__recharge_depth` | subbasins | m | `AQUIFER RECHARGE`: water percolating out of the lowest groundwater layer, which leaves HEC-HMS; the seam to a groundwater model |
+| `groundwater_layer_1_water__percolation_depth`, `groundwater_layer_2_water__percolation_depth` | subbasins | m | `PERC-GW-1` (layer 1 to layer 2), `PERC-GW-2` (out of layer 2, leaving HEC-HMS: the same series as `AQUIFER RECHARGE`) |
+| `groundwater_layer_1_water__outflow_depth`, `groundwater_layer_2_water__outflow_depth` | subbasins | m | `OUTFLOW-GW-1`, `OUTFLOW-GW-2`: each layer's lateral outflow, into its baseflow reservoir |
+| `groundwater_layer_1_water__baseflow_volume_flow_rate`, `groundwater_layer_2_water__baseflow_volume_flow_rate` | subbasins | m3 s-1 | `FLOW-BASE-1`, `FLOW-BASE-2`: each layer's linear reservoir baseflow; they add to `FLOW-BASE` |
 | `canopy_water__throughfall_depth` | subbasins | m | `EXCESS-CANOPY`: what leaves the canopy for the snowpack or the ground |
 | `snowpack__liquid-equivalent_depth` | subbasins | m | `SWE`, the snowpack's water equivalent (temperature-index snow), area-weighted over the subbasin's elevation bands. HEC-HMS's SWE is the pack's frozen water only: the water the pack holds is this plus its liquid water |
 | `snowpack_liquid_water__depth` | subbasins | m | `LIQUID WATER` held in the pack, apart from its SWE |
@@ -112,6 +115,11 @@ Each is present if the run writes the HEC-HMS series it comes from. Values on el
 | `reservoir_water_surface__elevation` | reservoirs | m | `ELEVATION` |
 | `reservoir_water__volume` | reservoirs | m3 | `STORAGE` |
 | `diversion_water__volume_flow_rate` | diversions | m3 s-1 | `FLOW-DIVERSION`: what the diversion took |
+
+With soil moisture accounting, each groundwater layer closes over every update: the change in its depth is its
+inflow (`soil_water__percolation_depth` for layer 1, layer 1's percolation for layer 2) less its percolation and
+outflow (`tests/test_bmi.py`). A layer 2 set up to pass its water to a groundwater model is in
+`docs/hechms-notes.md`, "Groundwater layers".
 
 Flows and stores hold the value at the end of the last update; air temperature, the update's mean. Depths are
 HEC-HMS's totals over the last update (`..._last_update`) and running totals since the first (the same name without

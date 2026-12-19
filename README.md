@@ -13,7 +13,7 @@ if HEC asks. It contains no HEC software: you install HEC-HMS yourself, under HE
 through HEC's published scripting interface and the project files HEC-HMS reads and writes; it does not decompile
 or modify HEC-HMS.
 
-**Status:** 0.3.0, released 2026-12-12 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
+**Status:** 0.4.0, released 2026-12-18 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
 and natively on Linux (COMPATIBILITY.md). Passes CSDMS's BMI conformance tests (bmi-tester).
 
 ```python
@@ -103,6 +103,7 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
 - **Outputs** are what the run writes: each element's flow and outflow volume; each subbasin's baseflow, direct
   runoff, stores, snowpack (water equivalent, liquid water, cold content, snow cover), air temperature, and rain,
   losses, infiltration, ET, percolation, rain and snowmelt reaching the ground, and aquifer recharge over the update;
+  each groundwater layer's percolation, lateral outflow and baseflow;
   reservoir elevation and storage; diversion flows. All in SI, but temperature in degC.
 - **Series over an update,** beside the BMI: `series(element, param)` gives HEC-HMS's own points inside the last
   update (an outlet's hourly flow over a day, say), unresampled, in SI, and for flow the volume HEC-HMS integrated.
@@ -199,7 +200,8 @@ the wrapper refuses).
   that runs inside HEC-HMS), `project.py` (HEC-HMS's text files: control, run, gages, states).
 - `scripts/`: the BMI against unbroken runs (`bmi_check.py`), the restart tests (`restart_test.py`), series over
   updates and runs saved and continued in a new process (`series_restart_check.py`), where each input
-  is read (`read_source.py`), and which spellings HEC-HMS takes in its files (`probe_keywords.py`).
+  is read (`read_source.py`), which spellings HEC-HMS takes in its files (`probe_keywords.py`), and groundwater
+  layer 2 as a pass-through to a groundwater model (`gw_pass_through.py`).
 - `docs/`: the BMI (`bmi.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
 
 ## License
