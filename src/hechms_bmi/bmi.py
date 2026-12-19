@@ -76,6 +76,15 @@ _RESULTS = {
     "ET-SOIL": ("soil_water__evapotranspiration_depth", "subbasins", "sum"),
     "PERC-SOIL": ("soil_water__percolation_depth", "subbasins", "sum"),
     "AQUIFER RECHARGE": ("aquifer_water__recharge_depth", "subbasins", "sum"),
+    # soil moisture accounting's groundwater layers: each one's lateral outflow (to its baseflow reservoir) and
+    # percolation (layer 1's to layer 2, layer 2's out of HEC-HMS, the same series as AQUIFER RECHARGE), and the
+    # baseflow each layer's linear reservoir gives
+    "OUTFLOW-GW-1": ("groundwater_layer_1_water__outflow_depth", "subbasins", "sum"),
+    "OUTFLOW-GW-2": ("groundwater_layer_2_water__outflow_depth", "subbasins", "sum"),
+    "PERC-GW-1": ("groundwater_layer_1_water__percolation_depth", "subbasins", "sum"),
+    "PERC-GW-2": ("groundwater_layer_2_water__percolation_depth", "subbasins", "sum"),
+    "FLOW-BASE-1": ("groundwater_layer_1_water__baseflow_volume_flow_rate", "subbasins", "end"),
+    "FLOW-BASE-2": ("groundwater_layer_2_water__baseflow_volume_flow_rate", "subbasins", "end"),
     "EXCESS-CANOPY": ("canopy_water__throughfall_depth", "subbasins", "sum"),
     # temperature-index snowmelt (HEC-HMS writes the subbasin's, area-weighted over its elevation bands)
     "SWE": ("snowpack__liquid-equivalent_depth", "subbasins", "end"),

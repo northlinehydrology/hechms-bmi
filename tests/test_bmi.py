@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from hechms_bmi.bmi import INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi
-from hechms_bmi.project import Project, edit_file
+from hechms_bmi.project import Project, edit_file, hec_minutes
 
 from conftest import HOME
 
@@ -473,3 +473,58 @@ def test_save_before_the_first_update(sample, tmp_path):
     b.update()
     assert _same(_everything(b), want)
     b.finalize()
+
+
+# Groundwater layer 2 as a pass-through (docs/hechms-notes.md, "Groundwater layers"): HEC-HMS's largest percolation
+# rate (500 mm/hr) and routing coefficient (10000 hr) for it, an inch of storage, empty at the start; layer 1 starts
+# half full so both layers move water in four days.
+PASS_THROUGH = {"Initial Gw1 Storage Percent": "50", "Initial Gw2 Storage Percent": "0",
+                "Groundwater 2 Storage Capacity": "1.0",
+                "Groundwater 2 Maximum Percolation": "19.68", "Groundwater 2 Routing Coefficient": "10000",
+                "GW-2 Initial Baseflow": "0"}
+GW = ("groundwater_layer_1_water__outflow_depth", "groundwater_layer_2_water__outflow_depth",
+      "groundwater_layer_1_water__percolation_depth", "groundwater_layer_2_water__percolation_depth")
+
+
+def test_groundwater_layers(engine, sample):
+    """Each layer's outflow and percolation over each update are HEC-HMS's own over that day in the unbroken run,
+    and with the stores they close each layer's balance; layer 2's percolation is the aquifer recharge. Set up as
+    a pass-through, layer 2 sends nearly all its water to the aquifer and makes almost no baseflow."""
+    one, prj = _tifton(sample), _tifton(sample)
+    for p in (one, prj):
+        edit_file(p.folder / "Tifton.basin", "Subbasin", "74006", PASS_THROUGH)
+    one.set_states(RUN, None, None, None, dss_file="one.dss")
+    engine.compute(one.hms, RUN)
+    m = _model(prj)
+    assert set(GW) <= set(m.get_output_var_names())
+    for v in GW:
+        assert m.get_var_units(v) == "m" and m.get_var_units(v + "_last_update") == "m"
+        assert m.get_var_grid(v) == m.get_var_grid("aquifer_water__recharge_depth")
+    assert m.get_var_units("groundwater_layer_2_water__baseflow_volume_flow_rate") == "m3 s-1"
+    names = ("OUTFLOW-GW-1", "OUTFLOW-GW-2", "PERC-GW-1", "PERC-GW-2")
+    paths = {n: f"//74006/{n}//1Hour/RUN:1970 simulation/" for n in names}
+    ref = engine.read(one.folder / "one.dss", list(paths.values()), arrays=True)
+    stores = [m.get_value_ptr(f"groundwater_layer_{k}_water__depth").copy() for k in (1, 2)]
+    day = 0
+    while m.get_current_time() < m.get_end_time():
+        m.update()
+        got = {v: m.get_value_ptr(v + "_last_update")[0] for v in GW}
+        for v, n in zip(GW, names):
+            assert ref[paths[n]]["times"][0] == hec_minutes(one.window(RUN)[0]) + 60  # a period series' first step
+            want = ref[paths[n]]["values"][24 * day: 24 * day + 24].sum() * 0.0254
+            assert got[v] == pytest.approx(want, rel=1e-12, abs=1e-15)
+        perc_soil = m.get_value_ptr("soil_water__percolation_depth_last_update")[0]
+        new = [m.get_value_ptr(f"groundwater_layer_{k}_water__depth").copy() for k in (1, 2)]
+        if day:  # the stores are known from the first update's end
+            in1 = perc_soil - got[GW[2]] - got[GW[0]]
+            in2 = got[GW[2]] - got[GW[3]] - got[GW[1]]
+            assert new[0][0] - stores[0][0] == pytest.approx(in1, abs=1e-12)
+            assert new[1][0] - stores[1][0] == pytest.approx(in2, abs=1e-12)
+        assert got[GW[3]] == m.get_value_ptr("aquifer_water__recharge_depth_last_update")[0]
+        stores, day = new, day + 1
+    totals = {v: m.get_value_ptr(v)[0] for v in GW}
+    assert totals[GW[2]] > 1e-4  # layer 1 percolated
+    assert totals[GW[3]] > 0.99 * totals[GW[2]]  # and layer 2 passed it on
+    assert totals[GW[1]] < 1e-3 * totals[GW[3]]
+    assert 0 < m.get_value_ptr("groundwater_layer_2_water__baseflow_volume_flow_rate")[0] < 1e-3
+    m.finalize()
