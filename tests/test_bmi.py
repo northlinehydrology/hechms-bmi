@@ -16,6 +16,7 @@ from hechms_bmi.project import Project, edit_file, hec_minutes
 
 from conftest import HOME
 
+AIR_MEAN = "atmosphere_bottom_air__last-update_time_average_of_temperature"  # the subbasin's, over the update
 PET_LAST = "land_surface_water__last-update_time_integral_of_potential_evapotranspiration_volume_flux"
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -241,7 +242,7 @@ def test_temperature_on_a_gage(engine, sample):
     m.set_value(INPUT_TEMP, np.array([-15.0]))
     m.set_value(INPUT_RAIN, np.array([0.02 / 86400]))  # 20 mm, all of it snow
     m.update()
-    assert m.get_value_ptr("land_surface_air__temperature")[0] == pytest.approx(-15.0, abs=1e-9)
+    assert m.get_value_ptr(AIR_MEAN)[0] == pytest.approx(-15.0, abs=1e-9)
     swe = m.get_value_ptr("snowpack__liquid-equivalent_depth")[0]
     assert m.get_value_ptr("land_surface_water__last-update_time_integral_of_rain-and-snowmelt_volume_flux")[0] == 0.0
     # the bands started with 0 and 25.4 mm (0.6 and 0.4 of the area): 10.16 mm, plus the day's snow less the canopy's
@@ -253,7 +254,7 @@ def test_temperature_on_a_gage(engine, sample):
     m.update()
     # Hamon's ET is computed from the same temperature
     assert m.get_value_ptr(PET_LAST)[0] > 2 * cold_pet
-    assert m.get_value_ptr("land_surface_air__temperature")[0] == pytest.approx(10.0, abs=1e-9)
+    assert m.get_value_ptr(AIR_MEAN)[0] == pytest.approx(10.0, abs=1e-9)
     assert m.get_value_ptr("snowpack__liquid-equivalent_depth")[0] < swe
     assert m.get_value_ptr("land_surface_water__last-update_time_integral_of_rain-and-snowmelt_volume_flux")[0] > 0.0
     m.finalize()

@@ -4,7 +4,7 @@ hechms-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Six of the 55 are on it.
+so most names here are new: built by the rules, not on the registry. Five of the 55 are on it.
 
 The table lists every name the wrapper can return. Which ones a model has depends on the project: a variable is
 there only if the run writes the HEC-HMS series it comes from, or reads the gage it sets (`docs/bmi.md`). Every
@@ -75,7 +75,7 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `land_surface~snow-covered__area_fraction` | out | 1 | new | `region_state_land~snow-covered__area_fraction` | `SNOW COVERED AREA PERCENT` | share of the subbasin covered by snow (HEC-HMS's percent / 100) |
 | `land_surface_water__time_integral_of_rain-and-snowmelt_volume_flux` | out | m | new | `snowpack_meltwater__volume_flux` | `PRECIP-LWASS` | liquid water reaching the ground (rain on bare ground and what drains from the pack), running total |
 | `land_surface_water__last-update_time_integral_of_rain-and-snowmelt_volume_flux` | out | m | new | `snowpack_meltwater__volume_flux` | `PRECIP-LWASS` | the same over the last update |
-| `land_surface_air__temperature` | out | degC | registry | | `TEMPERATURE-AIR` | subbasin air temperature, the mean over the last update of HEC-HMS's period averages |
+| `atmosphere_bottom_air__last-update_time_average_of_temperature` | out | degC | new | `atmosphere_bottom_air__temperature` | `TEMPERATURE-AIR` | subbasin air temperature, the mean over the last update of HEC-HMS's period averages |
 | `reservoir_water_surface__elevation` | out | m | new | `channel_water_surface__elevation` | `ELEVATION` | reservoir pool elevation at the update's end |
 | `reservoir_water__volume` | out | m3 | new | `channel_water__volume` | `STORAGE` | reservoir storage at the update's end |
 | `diversion_water__volume_flow_rate` | out | m3 s-1 | new | `land_surface_water_sink__volume_flow_rate` | `FLOW-DIVERSION` | the flow a diversion took, at the update's end |

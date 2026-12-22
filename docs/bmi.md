@@ -112,7 +112,7 @@ Each name's CSDMS Standard Name status is in `docs/standard-names.md`.
 | `snowpack__cold_content_liquid-equivalent_depth` | subbasins | m | `COLD CONTENT`, as HEC-HMS writes it: the water the pack's cold would freeze, negative |
 | `land_surface~snow-covered__area_fraction` | subbasins | 1 | `SNOW COVERED AREA PERCENT` / 100 |
 | `land_surface_water__time_integral_of_rain-and-snowmelt_volume_flux` | subbasins | m | `PRECIP-LWASS`: the liquid water reaching the ground, rain on bare ground and what drains from the pack (melt, and rain through it). HEC-HMS writes no separate melt series; over an update, throughfall less this is the change in the pack's SWE plus liquid water |
-| `land_surface_air__temperature` | subbasins | degC | `TEMPERATURE-AIR`, the mean over the last update of HEC-HMS's period averages |
+| `atmosphere_bottom_air__last-update_time_average_of_temperature` | subbasins | degC | `TEMPERATURE-AIR`, the mean over the last update of HEC-HMS's period averages |
 | `reservoir_water_surface__elevation` | reservoirs | m | `ELEVATION` |
 | `reservoir_water__volume` | reservoirs | m3 | `STORAGE` |
 | `diversion_water__volume_flow_rate` | diversions | m3 s-1 | `FLOW-DIVERSION`: what the diversion took |

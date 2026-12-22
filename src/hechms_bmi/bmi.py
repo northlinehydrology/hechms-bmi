@@ -91,7 +91,7 @@ _RESULTS = {
     "COLD CONTENT": ("snowpack__cold_content_liquid-equivalent_depth", "subbasins", "end"),
     "SNOW COVERED AREA PERCENT": ("land_surface~snow-covered__area_fraction", "subbasins", "end"),
     "PRECIP-LWASS": ("land_surface_water__time_integral_of_rain-and-snowmelt_volume_flux", "subbasins", "sum"),
-    "TEMPERATURE-AIR": ("land_surface_air__temperature", "subbasins", "mean"),
+    "TEMPERATURE-AIR": ("atmosphere_bottom_air__last-update_time_average_of_temperature", "subbasins", "mean"),
     "ELEVATION": ("reservoir_water_surface__elevation", "reservoirs", "end"),
     "STORAGE": ("reservoir_water__volume", "reservoirs", "end"),
     "FLOW-DIVERSION": ("diversion_water__volume_flow_rate", "diversions", "end"),
