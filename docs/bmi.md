@@ -80,6 +80,7 @@ All grids are points, at HEC-HMS's canvas coordinates (the basin's projection, f
 ## Outputs
 
 Each is present if the run writes the HEC-HMS series it comes from. Values on elements that don't write it are NaN.
+Each name's CSDMS Standard Name status is in `docs/standard-names.md`.
 
 | Variable | Grid | Units | HEC-HMS series |
 |---|---|---|---|

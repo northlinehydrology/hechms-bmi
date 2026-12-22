@@ -112,6 +112,12 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
 - **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.
   A window with an `ERROR` in HEC-HMS's log stops the model.
 
+### Standard names
+
+Variable names follow the CSDMS Standard Names rules. The registry was last updated in 2016, so 53 of the 57 names
+are new, built by those rules; 4 are on it. `docs/standard-names.md` lists each name with its status, the closest
+registry name and the HEC-HMS series it comes from, and `tests/test_standard_names.py` holds it to the code.
+
 ## How it works
 
 1. **One HEC-HMS session.** HEC-HMS is Java with a Jython scripting interface (`hms.Hms -s script.py`). Its JVM
@@ -202,7 +208,7 @@ the wrapper refuses).
   updates and runs saved and continued in a new process (`series_restart_check.py`), where each input
   is read (`read_source.py`), which spellings HEC-HMS takes in its files (`probe_keywords.py`), and groundwater
   layer 2 as a pass-through to a groundwater model (`gw_pass_through.py`).
-- `docs/`: the BMI (`bmi.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
+- `docs/`: the BMI (`bmi.md`), its variables' standard names (`standard-names.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
 
 ## License
 
