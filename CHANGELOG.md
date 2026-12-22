@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0 (2026-12-21)
+
+The BMI's names are CSDMS Standard Names, on conventions shared with the other wrappers, so one quantity has one
+name in each. Names change outright, with no aliases.
+
+- Renamed: 41 of the 55 names (`docs/standard-names.md` lists every name, its status on the registry and the
+  closest registry name). Totals over time are `time_integral_of_` the rate (since the first update) and
+  `last-update_time_integral_of_` (over the last update), in place of `_depth`, `_volume` and `_last_update`:
+  `aquifer_water__recharge_depth_last_update` is
+  `soil_water_sat-zone_top__last-update_time_integral_of_recharge_volume_flux`. Direction and layer are adjectives
+  on the object (`element_water~outgoing__volume_flow_rate`, `groundwater_layer~first_water__depth`), and the
+  canopy is the registry's `land_vegetation_canopy`. The gage inputs keep their names.
+- Dropped: `groundwater_layer_2_water__percolation_depth` and its `_last_update` total. `PERC-GW-2` is
+  `AQUIFER RECHARGE`, value for value, and is given once, as the recharge totals.
+- The subbasin air temperature output, `land_surface_air__temperature`, is the mean over the last update, not an
+  instant: it is now `atmosphere_bottom_air__last-update_time_average_of_temperature`, apart from the gage input
+  `atmosphere_bottom_air__temperature`.
+- `docs/standard-names.md` and `tests/test_standard_names.py` hold the names to the CSN grammar, the table to the
+  names the wrapper can return, and each status to CSDMS's registry.
+
 ## 0.4.0 (2026-12-18)
 
 Soil moisture accounting's groundwater layers, term by term.
