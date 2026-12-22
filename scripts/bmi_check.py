@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from hechms_bmi.bmi import _RESULTS, LAST_UPDATE, HecHmsBmi
+from hechms_bmi.bmi import _RESULTS, HecHmsBmi, last_update
 from hechms_bmi.engine import Engine
 from hechms_bmi.project import Project, hec_minutes
 
@@ -93,17 +93,19 @@ def check(case: str) -> dict:
     # the snowpack's balance over each update, where the run has snow: the change in the water it holds (HEC-HMS's
     # SWE, its frozen water, and its liquid water) against what came in from the canopy less what left for the ground
     pack = all(n in m.get_output_var_names() for n in (
-        "snowpack__liquid-equivalent_depth", "snowpack_liquid_water__depth", "canopy_water__throughfall_depth",
-        "land_surface_water__rain_and_snowmelt_depth"))
+        "snowpack__liquid-equivalent_depth", "snowpack_water~liquid__depth",
+        "land_vegetation_canopy_water__time_integral_of_throughfall_volume_flux",
+        "land_surface_water__time_integral_of_rain-and-snowmelt_volume_flux"))
     swe0, balance = None, {"max_abs_m": 0.0, "at": None, "updates": 0}
     t = time.time()
     while m.get_current_time() < m.get_end_time():
         m.update()
         if pack:
-            swe = m.get_value_ptr("snowpack__liquid-equivalent_depth") + m.get_value_ptr("snowpack_liquid_water__depth")
+            swe = m.get_value_ptr("snowpack__liquid-equivalent_depth") + m.get_value_ptr("snowpack_water~liquid__depth")
             if swe0 is not None:
-                r = (swe - swe0) - (m.get_value_ptr("canopy_water__throughfall_depth_last_update")
-                                    - m.get_value_ptr("land_surface_water__rain_and_snowmelt_depth_last_update"))
+                fall = m.get_value_ptr("land_vegetation_canopy_water__last-update_time_integral_of_throughfall_volume_flux")
+                melt = m.get_value_ptr("land_surface_water__last-update_time_integral_of_rain-and-snowmelt_volume_flux")
+                r = (swe - swe0) - (fall - melt)
                 balance["updates"] += 1
                 if np.max(np.abs(r)) > balance["max_abs_m"]:
                     balance["max_abs_m"] = float(np.max(np.abs(r)))
@@ -112,7 +114,7 @@ def check(case: str) -> dict:
         t1 = hec_minutes(m.start_datetime + timedelta(seconds=m.get_current_time()))
         for name, where in m._where.items():
             how = _RESULTS[where[0][1].param][2]
-            got = m.get_value_ptr(name + ("" if how in ("end", "mean") else LAST_UPDATE))
+            got = m.get_value_ptr(name if how in ("end", "mean") else last_update(name))
             for i, s in where:
                 r = ref[s.path]
                 if how == "end":

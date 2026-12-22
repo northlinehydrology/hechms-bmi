@@ -4,7 +4,7 @@ hechms-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Four of the 55 are on it.
+so most names here are new: built by the rules, not on the registry. Six of the 55 are on it.
 
 The table lists every name the wrapper can return. Which ones a model has depends on the project: a variable is
 there only if the run writes the HEC-HMS series it comes from, or reads the gage it sets (`docs/bmi.md`). Every
@@ -16,61 +16,65 @@ input is also an output.
   or units (a registry `volume_flux` is a rate per area). Blank where nothing is close.
 - **model variable:** the HEC-HMS result series (its DSS C part) the value comes from, or, for an input, what it
   sets in HEC-HMS.
-- A name ending `_last_update` is the total over the last update; the same name without it is the running total
-  since the first update.
+- **How names are formed** (shared with the other wrappers' names, so one quantity has one name in each): a total
+  over time is `time_integral_of_` on its rate (a depth in m integrates a `volume_flux`, a volume in m3 a
+  `volume_flow_rate`), the running total since the first update; `last-update_time_integral_of_` is the same total
+  over the last update. Direction is an adjective on the object (`element_water~outgoing`), and so is which layer
+  (`groundwater_layer~first`). The water table is the registry's `sat-zone_top`, the canopy its
+  `land_vegetation_canopy`.
 
 `tests/test_standard_names.py` holds this table to the code: every name passes the CSN grammar, the table lists
 exactly the names the wrapper can return with their units and direction, and each status matches the registry.
 
 | BMI name | in/out | units | status | closest registry name | model variable | meaning |
 |---|---|---|---|---|---|---|
-| `element_water__volume_flow_rate` | out | m3 s-1 | new | `channel_water_x-section__volume_flow_rate` | `FLOW` | each element's outflow at the update's end |
-| `element_water__flow_volume` | out | m3 | new | `basin_outlet_water_x-section__time_integral_of_volume_flow_rate` | `FLOW-CUMULATIVE` | each element's outflow volume, running total |
-| `element_water__flow_volume_last_update` | out | m3 | new | `basin_outlet_water_x-section__time_integral_of_volume_flow_rate` | `FLOW-CUMULATIVE` | each element's outflow volume over the last update, as HEC-HMS integrated it |
+| `element_water~outgoing__volume_flow_rate` | out | m3 s-1 | new | `channel_water_x-section__volume_flow_rate` | `FLOW` | each element's outflow at the update's end |
+| `element_water~outgoing__time_integral_of_volume_flow_rate` | out | m3 | new | `basin_outlet_water_x-section__time_integral_of_volume_flow_rate` | `FLOW-CUMULATIVE` | each element's outflow volume, running total |
+| `element_water~outgoing__last-update_time_integral_of_volume_flow_rate` | out | m3 | new | `basin_outlet_water_x-section__time_integral_of_volume_flow_rate` | `FLOW-CUMULATIVE` | each element's outflow volume over the last update, as HEC-HMS integrated it |
 | `subbasin_water__baseflow_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__baseflow_volume_flux` | `FLOW-BASE` | subbasin baseflow at the update's end |
 | `subbasin_water__direct_runoff_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__runoff_volume_flux` | `FLOW-DIRECT` | subbasin direct runoff (the transform's outflow) at the update's end |
-| `canopy_water__depth` | in, out | m | new | | `STORAGE-CANOPY`; sets `Canopy Storage` in the saved state | water held on the canopy |
+| `land_vegetation_canopy_water__depth` | in, out | m | new | | `STORAGE-CANOPY`; sets `Canopy Storage` in the saved state | water held on the canopy |
 | `land_surface_depression_water__depth` | in, out | m | new | `land_surface_water__depth` | `STORAGE-SURFACE`; sets `Surface Storage` in the saved state | water held in surface depressions |
 | `soil_water__depth` | in, out | m | new | `soil_water__volume_fraction` | `STORAGE-SOIL`; sets `Soil Storage` in the saved state | soil moisture accounting's soil store |
-| `groundwater_layer_1_water__depth` | in, out | m | new | | `STORAGE-GW-1`; sets the first `Groundwater Storage` in the saved state | soil moisture accounting's first groundwater layer |
-| `groundwater_layer_2_water__depth` | in, out | m | new | | `STORAGE-GW-2`; sets the second `Groundwater Storage` in the saved state | soil moisture accounting's second groundwater layer |
+| `groundwater_layer~first_water__depth` | in, out | m | new | | `STORAGE-GW-1`; sets the first `Groundwater Storage` in the saved state | soil moisture accounting's first groundwater layer |
+| `groundwater_layer~second_water__depth` | in, out | m | new | | `STORAGE-GW-2`; sets the second `Groundwater Storage` in the saved state | soil moisture accounting's second groundwater layer |
 | `soil_water__moisture_deficit_depth` | out | m | new | | `MOISTURE DEFICIT` | the soil moisture deficit (deficit and constant loss) |
-| `atmosphere_water__precipitation_depth` | out | m | new | `atmosphere_water__domain_time_integral_of_precipitation_leq-volume_flux` | `PRECIP-INC` | subbasin precipitation, running total |
-| `atmosphere_water__precipitation_depth_last_update` | out | m | new | `atmosphere_water__one-day_time_integral_of_precipitation_leq-volume_flux` | `PRECIP-INC` | subbasin precipitation over the last update |
-| `land_surface_water__runoff_depth` | out | m | new | `land_surface_water__domain_time_integral_of_runoff_volume_flux` | `PRECIP-EXCESS` | excess precipitation (the loss method's runoff), running total |
-| `land_surface_water__runoff_depth_last_update` | out | m | new | `land_surface_water__runoff_volume_flux` | `PRECIP-EXCESS` | excess precipitation over the last update |
-| `land_surface_water__loss_depth` | out | m | new | | `PRECIP-LOSS` | the loss method's losses, running total |
-| `land_surface_water__loss_depth_last_update` | out | m | new | | `PRECIP-LOSS` | the loss method's losses over the last update |
-| `soil_surface_water__infiltration_depth` | out | m | new | `soil_surface_water__time_integral_of_infiltration_volume_flux` | `INFILTRATION` | infiltration into the soil, running total |
-| `soil_surface_water__infiltration_depth_last_update` | out | m | new | `soil_surface_water__time_integral_of_infiltration_volume_flux` | `INFILTRATION` | infiltration into the soil over the last update |
-| `land_surface_water__potential_evapotranspiration_depth` | out | m | new | `land_surface_water__potential_evaporation_volume_flux` | `ET-POTENTIAL` | potential ET, running total |
-| `land_surface_water__potential_evapotranspiration_depth_last_update` | out | m | new | `land_surface_water__potential_evaporation_volume_flux` | `ET-POTENTIAL` | potential ET over the last update |
-| `canopy_water__evaporation_depth` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-CANOPY` | canopy ET, running total; with soil moisture accounting it holds the soil's ET too |
-| `canopy_water__evaporation_depth_last_update` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-CANOPY` | canopy ET over the last update, as above |
-| `land_surface_depression_water__evaporation_depth` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-SURFACE` | evaporation from surface depressions, running total |
-| `land_surface_depression_water__evaporation_depth_last_update` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-SURFACE` | evaporation from surface depressions over the last update |
-| `soil_water__evapotranspiration_depth` | out | m | new | `land_vegetation_canopy_water__transpiration_volume_flux` | `ET-SOIL` | ET from the soil, running total, where the run writes it |
-| `soil_water__evapotranspiration_depth_last_update` | out | m | new | `land_vegetation_canopy_water__transpiration_volume_flux` | `ET-SOIL` | ET from the soil over the last update |
-| `soil_water__percolation_depth` | out | m | new | `soil_water_sat-zone_top__time_integral_of_recharge_volume_flux` | `PERC-SOIL` | percolation from the soil to groundwater layer 1, running total |
-| `soil_water__percolation_depth_last_update` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-SOIL` | percolation from the soil to groundwater layer 1 over the last update |
-| `aquifer_water__recharge_depth` | out | m | new | `soil_water_sat-zone_top__time_integral_of_recharge_volume_flux` | `AQUIFER RECHARGE` | water percolating out of the lowest groundwater layer and leaving HEC-HMS, running total |
-| `aquifer_water__recharge_depth_last_update` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `AQUIFER RECHARGE` | the same over the last update |
-| `groundwater_layer_1_water__outflow_depth` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-1` | layer 1's lateral outflow to its baseflow reservoir, running total |
-| `groundwater_layer_1_water__outflow_depth_last_update` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-1` | layer 1's lateral outflow over the last update |
-| `groundwater_layer_2_water__outflow_depth` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-2` | layer 2's lateral outflow to its baseflow reservoir, running total |
-| `groundwater_layer_2_water__outflow_depth_last_update` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-2` | layer 2's lateral outflow over the last update |
-| `groundwater_layer_1_water__percolation_depth` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-GW-1` | percolation from layer 1 to layer 2, running total |
-| `groundwater_layer_1_water__percolation_depth_last_update` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-GW-1` | percolation from layer 1 to layer 2 over the last update |
-| `groundwater_layer_1_water__baseflow_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__baseflow_volume_flux` | `FLOW-BASE-1` | layer 1's linear reservoir baseflow at the update's end |
-| `groundwater_layer_2_water__baseflow_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__baseflow_volume_flux` | `FLOW-BASE-2` | layer 2's linear reservoir baseflow at the update's end |
-| `canopy_water__throughfall_depth` | out | m | new | `land_vegetation_canopy_water__throughfall_volume_flux` | `EXCESS-CANOPY` | water leaving the canopy for the snowpack or the ground, running total |
-| `canopy_water__throughfall_depth_last_update` | out | m | new | `land_vegetation_canopy_water__throughfall_volume_flux` | `EXCESS-CANOPY` | the same over the last update |
+| `atmosphere_water__time_integral_of_precipitation_leq-volume_flux` | out | m | new | `atmosphere_water__domain_time_integral_of_precipitation_leq-volume_flux` | `PRECIP-INC` | subbasin precipitation, running total |
+| `atmosphere_water__last-update_time_integral_of_precipitation_leq-volume_flux` | out | m | new | `atmosphere_water__one-day_time_integral_of_precipitation_leq-volume_flux` | `PRECIP-INC` | subbasin precipitation over the last update |
+| `land_surface_water__time_integral_of_runoff_volume_flux` | out | m | new | `land_surface_water__domain_time_integral_of_runoff_volume_flux` | `PRECIP-EXCESS` | excess precipitation (the loss method's runoff), running total |
+| `land_surface_water__last-update_time_integral_of_runoff_volume_flux` | out | m | new | `land_surface_water__runoff_volume_flux` | `PRECIP-EXCESS` | excess precipitation over the last update |
+| `land_surface_water__time_integral_of_loss_volume_flux` | out | m | new | | `PRECIP-LOSS` | the loss method's losses, running total |
+| `land_surface_water__last-update_time_integral_of_loss_volume_flux` | out | m | new | | `PRECIP-LOSS` | the loss method's losses over the last update |
+| `soil_surface_water__time_integral_of_infiltration_volume_flux` | out | m | registry | | `INFILTRATION` | infiltration into the soil, running total |
+| `soil_surface_water__last-update_time_integral_of_infiltration_volume_flux` | out | m | new | `soil_surface_water__time_integral_of_infiltration_volume_flux` | `INFILTRATION` | infiltration into the soil over the last update |
+| `land_surface_water__time_integral_of_potential_evapotranspiration_volume_flux` | out | m | new | `land_surface_water__potential_evaporation_volume_flux` | `ET-POTENTIAL` | potential ET, running total |
+| `land_surface_water__last-update_time_integral_of_potential_evapotranspiration_volume_flux` | out | m | new | `land_surface_water__potential_evaporation_volume_flux` | `ET-POTENTIAL` | potential ET over the last update |
+| `land_vegetation_canopy_water__time_integral_of_evaporation_volume_flux` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-CANOPY` | canopy ET, running total; with soil moisture accounting it holds the soil's ET too |
+| `land_vegetation_canopy_water__last-update_time_integral_of_evaporation_volume_flux` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-CANOPY` | canopy ET over the last update, as above |
+| `land_surface_depression_water__time_integral_of_evaporation_volume_flux` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-SURFACE` | evaporation from surface depressions, running total |
+| `land_surface_depression_water__last-update_time_integral_of_evaporation_volume_flux` | out | m | new | `land_surface_water__evaporation_volume_flux` | `ET-SURFACE` | evaporation from surface depressions over the last update |
+| `soil_water__time_integral_of_evapotranspiration_volume_flux` | out | m | new | `land_vegetation_canopy_water__transpiration_volume_flux` | `ET-SOIL` | ET from the soil, running total, where the run writes it |
+| `soil_water__last-update_time_integral_of_evapotranspiration_volume_flux` | out | m | new | `land_vegetation_canopy_water__transpiration_volume_flux` | `ET-SOIL` | ET from the soil over the last update |
+| `soil_water__time_integral_of_percolation_volume_flux` | out | m | new | `soil_water_sat-zone_top__time_integral_of_recharge_volume_flux` | `PERC-SOIL` | percolation from the soil to groundwater layer 1, running total |
+| `soil_water__last-update_time_integral_of_percolation_volume_flux` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-SOIL` | percolation from the soil to groundwater layer 1 over the last update |
+| `soil_water_sat-zone_top__time_integral_of_recharge_volume_flux` | out | m | registry | | `AQUIFER RECHARGE` | water percolating out of the lowest groundwater layer and leaving HEC-HMS, running total |
+| `soil_water_sat-zone_top__last-update_time_integral_of_recharge_volume_flux` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `AQUIFER RECHARGE` | the same over the last update |
+| `groundwater_layer~first_water~outgoing__time_integral_of_volume_flux` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-1` | layer 1's lateral outflow to its baseflow reservoir, running total |
+| `groundwater_layer~first_water~outgoing__last-update_time_integral_of_volume_flux` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-1` | layer 1's lateral outflow over the last update |
+| `groundwater_layer~second_water~outgoing__time_integral_of_volume_flux` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-2` | layer 2's lateral outflow to its baseflow reservoir, running total |
+| `groundwater_layer~second_water~outgoing__last-update_time_integral_of_volume_flux` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-2` | layer 2's lateral outflow over the last update |
+| `groundwater_layer~first_water__time_integral_of_percolation_volume_flux` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-GW-1` | percolation from layer 1 to layer 2, running total |
+| `groundwater_layer~first_water__last-update_time_integral_of_percolation_volume_flux` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-GW-1` | percolation from layer 1 to layer 2 over the last update |
+| `groundwater_layer~first_water__baseflow_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__baseflow_volume_flux` | `FLOW-BASE-1` | layer 1's linear reservoir baseflow at the update's end |
+| `groundwater_layer~second_water__baseflow_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__baseflow_volume_flux` | `FLOW-BASE-2` | layer 2's linear reservoir baseflow at the update's end |
+| `land_vegetation_canopy_water__time_integral_of_throughfall_volume_flux` | out | m | new | `land_vegetation_canopy_water__throughfall_volume_flux` | `EXCESS-CANOPY` | water leaving the canopy for the snowpack or the ground, running total |
+| `land_vegetation_canopy_water__last-update_time_integral_of_throughfall_volume_flux` | out | m | new | `land_vegetation_canopy_water__throughfall_volume_flux` | `EXCESS-CANOPY` | the same over the last update |
 | `snowpack__liquid-equivalent_depth` | out | m | registry | | `SWE` | the snowpack's water equivalent (its frozen water only), area-weighted over the subbasin's elevation bands |
-| `snowpack_liquid_water__depth` | out | m | new | `snowpack_water~liquid__volume_fraction` | `LIQUID WATER` | liquid water held in the snowpack, apart from its SWE |
+| `snowpack_water~liquid__depth` | out | m | new | `snowpack_water~liquid__volume_fraction` | `LIQUID WATER` | liquid water held in the snowpack, apart from its SWE |
 | `snowpack__cold_content_liquid-equivalent_depth` | out | m | new | `snowpack__cold_content` | `COLD CONTENT` | the water the pack's cold would freeze, negative, as HEC-HMS writes it |
-| `land_surface__snow_cover_area_fraction` | out | 1 | new | `region_state_land~snow-covered__area_fraction` | `SNOW COVERED AREA PERCENT` | share of the subbasin covered by snow (HEC-HMS's percent / 100) |
-| `land_surface_water__rain_and_snowmelt_depth` | out | m | new | `snowpack_meltwater__volume_flux` | `PRECIP-LWASS` | liquid water reaching the ground (rain on bare ground and what drains from the pack), running total |
-| `land_surface_water__rain_and_snowmelt_depth_last_update` | out | m | new | `snowpack_meltwater__volume_flux` | `PRECIP-LWASS` | the same over the last update |
+| `land_surface~snow-covered__area_fraction` | out | 1 | new | `region_state_land~snow-covered__area_fraction` | `SNOW COVERED AREA PERCENT` | share of the subbasin covered by snow (HEC-HMS's percent / 100) |
+| `land_surface_water__time_integral_of_rain-and-snowmelt_volume_flux` | out | m | new | `snowpack_meltwater__volume_flux` | `PRECIP-LWASS` | liquid water reaching the ground (rain on bare ground and what drains from the pack), running total |
+| `land_surface_water__last-update_time_integral_of_rain-and-snowmelt_volume_flux` | out | m | new | `snowpack_meltwater__volume_flux` | `PRECIP-LWASS` | the same over the last update |
 | `land_surface_air__temperature` | out | degC | registry | | `TEMPERATURE-AIR` | subbasin air temperature, the mean over the last update of HEC-HMS's period averages |
 | `reservoir_water_surface__elevation` | out | m | new | `channel_water_surface__elevation` | `ELEVATION` | reservoir pool elevation at the update's end |
 | `reservoir_water__volume` | out | m3 | new | `channel_water__volume` | `STORAGE` | reservoir storage at the update's end |

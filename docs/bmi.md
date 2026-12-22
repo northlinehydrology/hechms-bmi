@@ -84,47 +84,49 @@ Each name's CSDMS Standard Name status is in `docs/standard-names.md`.
 
 | Variable | Grid | Units | HEC-HMS series |
 |---|---|---|---|
-| `element_water__volume_flow_rate` | elements | m3 s-1 | `FLOW` at the update's end |
-| `element_water__flow_volume`, `..._last_update` | elements | m3 | `FLOW-CUMULATIVE`, which HEC-HMS restarts at 0 each window: the outflow volume over the update, and its running total |
+| `element_water~outgoing__volume_flow_rate` | elements | m3 s-1 | `FLOW` at the update's end |
+| `element_water~outgoing__time_integral_of_volume_flow_rate`, `element_water~outgoing__last-update_time_integral_of_volume_flow_rate` | elements | m3 | `FLOW-CUMULATIVE`, which HEC-HMS restarts at 0 each window: the outflow volume over the update, and its running total |
 | `subbasin_water__baseflow_volume_flow_rate` | subbasins | m3 s-1 | `FLOW-BASE` |
 | `subbasin_water__direct_runoff_volume_flow_rate` | subbasins | m3 s-1 | `FLOW-DIRECT` |
-| `canopy_water__depth` | subbasins | m | `STORAGE-CANOPY` |
+| `land_vegetation_canopy_water__depth` | subbasins | m | `STORAGE-CANOPY` |
 | `land_surface_depression_water__depth` | subbasins | m | `STORAGE-SURFACE` |
 | `soil_water__depth` | subbasins | m | `STORAGE-SOIL` (soil moisture accounting) |
-| `groundwater_layer_1_water__depth`, `groundwater_layer_2_water__depth` | subbasins | m | `STORAGE-GW-1`, `STORAGE-GW-2` |
+| `groundwater_layer~first_water__depth`, `groundwater_layer~second_water__depth` | subbasins | m | `STORAGE-GW-1`, `STORAGE-GW-2` |
 | `soil_water__moisture_deficit_depth` | subbasins | m | `MOISTURE DEFICIT` (deficit and constant loss) |
-| `atmosphere_water__precipitation_depth` | subbasins | m | `PRECIP-INC` (from the met model's DSS file, or the run's for gridded rain) |
-| `land_surface_water__runoff_depth` | subbasins | m | `PRECIP-EXCESS` |
-| `land_surface_water__loss_depth` | subbasins | m | `PRECIP-LOSS` |
-| `soil_surface_water__infiltration_depth` | subbasins | m | `INFILTRATION` |
-| `land_surface_water__potential_evapotranspiration_depth` | subbasins | m | `ET-POTENTIAL` |
-| `canopy_water__evaporation_depth` | subbasins | m | `ET-CANOPY`: with soil moisture accounting this holds the soil's ET as well as the canopy's (HEC-HMS 4.14 writes no `ET-SOIL` then; `docs/hechms-notes.md`, "Groundwater layers") |
-| `land_surface_depression_water__evaporation_depth` | subbasins | m | `ET-SURFACE` |
-| `soil_water__evapotranspiration_depth` | subbasins | m | `ET-SOIL`, where the run writes it (HEC's samples don't) |
-| `soil_water__percolation_depth` | subbasins | m | `PERC-SOIL` |
-| `aquifer_water__recharge_depth` | subbasins | m | `AQUIFER RECHARGE`: water percolating out of the lowest groundwater layer, which leaves HEC-HMS; the seam to a groundwater model |
-| `groundwater_layer_1_water__percolation_depth` | subbasins | m | `PERC-GW-1` (layer 1 to layer 2). Layer 2's percolation (`PERC-GW-2`), out of HEC-HMS, is the same series as `AQUIFER RECHARGE` and is given only as `aquifer_water__recharge_depth` |
-| `groundwater_layer_1_water__outflow_depth`, `groundwater_layer_2_water__outflow_depth` | subbasins | m | `OUTFLOW-GW-1`, `OUTFLOW-GW-2`: each layer's lateral outflow, into its baseflow reservoir |
-| `groundwater_layer_1_water__baseflow_volume_flow_rate`, `groundwater_layer_2_water__baseflow_volume_flow_rate` | subbasins | m3 s-1 | `FLOW-BASE-1`, `FLOW-BASE-2`: each layer's linear reservoir baseflow; they add to `FLOW-BASE` |
-| `canopy_water__throughfall_depth` | subbasins | m | `EXCESS-CANOPY`: what leaves the canopy for the snowpack or the ground |
+| `atmosphere_water__time_integral_of_precipitation_leq-volume_flux` | subbasins | m | `PRECIP-INC` (from the met model's DSS file, or the run's for gridded rain) |
+| `land_surface_water__time_integral_of_runoff_volume_flux` | subbasins | m | `PRECIP-EXCESS` |
+| `land_surface_water__time_integral_of_loss_volume_flux` | subbasins | m | `PRECIP-LOSS` |
+| `soil_surface_water__time_integral_of_infiltration_volume_flux` | subbasins | m | `INFILTRATION` |
+| `land_surface_water__time_integral_of_potential_evapotranspiration_volume_flux` | subbasins | m | `ET-POTENTIAL` |
+| `land_vegetation_canopy_water__time_integral_of_evaporation_volume_flux` | subbasins | m | `ET-CANOPY`: with soil moisture accounting this holds the soil's ET as well as the canopy's (HEC-HMS 4.14 writes no `ET-SOIL` then; `docs/hechms-notes.md`, "Groundwater layers") |
+| `land_surface_depression_water__time_integral_of_evaporation_volume_flux` | subbasins | m | `ET-SURFACE` |
+| `soil_water__time_integral_of_evapotranspiration_volume_flux` | subbasins | m | `ET-SOIL`, where the run writes it (HEC's samples don't) |
+| `soil_water__time_integral_of_percolation_volume_flux` | subbasins | m | `PERC-SOIL` |
+| `soil_water_sat-zone_top__time_integral_of_recharge_volume_flux` | subbasins | m | `AQUIFER RECHARGE`: water percolating out of the lowest groundwater layer, which leaves HEC-HMS; the seam to a groundwater model |
+| `groundwater_layer~first_water__time_integral_of_percolation_volume_flux` | subbasins | m | `PERC-GW-1` (layer 1 to layer 2). Layer 2's percolation (`PERC-GW-2`), out of HEC-HMS, is the same series as `AQUIFER RECHARGE` and is given only as `soil_water_sat-zone_top__time_integral_of_recharge_volume_flux` |
+| `groundwater_layer~first_water~outgoing__time_integral_of_volume_flux`, `groundwater_layer~second_water~outgoing__time_integral_of_volume_flux` | subbasins | m | `OUTFLOW-GW-1`, `OUTFLOW-GW-2`: each layer's lateral outflow, into its baseflow reservoir |
+| `groundwater_layer~first_water__baseflow_volume_flow_rate`, `groundwater_layer~second_water__baseflow_volume_flow_rate` | subbasins | m3 s-1 | `FLOW-BASE-1`, `FLOW-BASE-2`: each layer's linear reservoir baseflow; they add to `FLOW-BASE` |
+| `land_vegetation_canopy_water__time_integral_of_throughfall_volume_flux` | subbasins | m | `EXCESS-CANOPY`: what leaves the canopy for the snowpack or the ground |
 | `snowpack__liquid-equivalent_depth` | subbasins | m | `SWE`, the snowpack's water equivalent (temperature-index snow), area-weighted over the subbasin's elevation bands. HEC-HMS's SWE is the pack's frozen water only: the water the pack holds is this plus its liquid water |
-| `snowpack_liquid_water__depth` | subbasins | m | `LIQUID WATER` held in the pack, apart from its SWE |
+| `snowpack_water~liquid__depth` | subbasins | m | `LIQUID WATER` held in the pack, apart from its SWE |
 | `snowpack__cold_content_liquid-equivalent_depth` | subbasins | m | `COLD CONTENT`, as HEC-HMS writes it: the water the pack's cold would freeze, negative |
-| `land_surface__snow_cover_area_fraction` | subbasins | 1 | `SNOW COVERED AREA PERCENT` / 100 |
-| `land_surface_water__rain_and_snowmelt_depth` | subbasins | m | `PRECIP-LWASS`: the liquid water reaching the ground, rain on bare ground and what drains from the pack (melt, and rain through it). HEC-HMS writes no separate melt series; over an update, throughfall less this is the change in the pack's SWE plus liquid water |
+| `land_surface~snow-covered__area_fraction` | subbasins | 1 | `SNOW COVERED AREA PERCENT` / 100 |
+| `land_surface_water__time_integral_of_rain-and-snowmelt_volume_flux` | subbasins | m | `PRECIP-LWASS`: the liquid water reaching the ground, rain on bare ground and what drains from the pack (melt, and rain through it). HEC-HMS writes no separate melt series; over an update, throughfall less this is the change in the pack's SWE plus liquid water |
 | `land_surface_air__temperature` | subbasins | degC | `TEMPERATURE-AIR`, the mean over the last update of HEC-HMS's period averages |
 | `reservoir_water_surface__elevation` | reservoirs | m | `ELEVATION` |
 | `reservoir_water__volume` | reservoirs | m3 | `STORAGE` |
 | `diversion_water__volume_flow_rate` | diversions | m3 s-1 | `FLOW-DIVERSION`: what the diversion took |
 
 With soil moisture accounting, each groundwater layer closes over every update: the change in its depth is its
-inflow (`soil_water__percolation_depth` for layer 1, layer 1's percolation for layer 2) less its percolation (layer
-2's is the aquifer recharge) and outflow (`tests/test_bmi.py`). A layer 2 set up to pass its water to a groundwater
-model is in `docs/hechms-notes.md`, "Groundwater layers".
+inflow (`soil_water__time_integral_of_percolation_volume_flux` for layer 1, layer 1's percolation for layer 2) less
+its percolation (layer 2's is the aquifer recharge) and outflow (`tests/test_bmi.py`). A layer 2 set up to pass its
+water to a groundwater model is in `docs/hechms-notes.md`, "Groundwater layers".
 
-Flows and stores hold the value at the end of the last update; air temperature, the update's mean. Depths are
-HEC-HMS's totals over the last update (`..._last_update`) and running totals since the first (the same name without
-the suffix). Before the first update, values are NaN and totals 0.
+Flows and stores hold the value at the end of the last update; air temperature, the update's mean. The totals
+(`time_integral_of_`, in m or m3) listed above are running totals since the first update; each has a twin with
+`last-update_time_integral_of_` for HEC-HMS's total over the last update
+(`soil_water__last-update_time_integral_of_percolation_volume_flux`). Before the first update, values are NaN and
+totals 0.
 
 ## Inputs
 
@@ -134,7 +136,7 @@ the suffix). Before the first update, values are NaN and totals 0.
 | `boundary_water__volume_flow_rate` | flow gages | m3 s-1 | the flow a source adds or a specified diversion takes, constant over each following update; HEC-HMS caps a diversion at its inflow (`diversion_water__volume_flow_rate` reports what it took) |
 | `atmosphere_bottom_air__temperature` | temperature gages | degC | the gage's air temperature, constant over each following update; it drives temperature-index snowmelt (rain or snow, melt, cold content) and the ET methods computed from temperature (Hamon) in every subbasin reading the gage |
 | `land_surface_water__potential_evapotranspiration_volume_flux` | evapotranspiration gages | m s-1 | the gage's potential ET, constant over each following update, for every subbasin reading it (`Specified ET`) |
-| `soil_water__depth`, `groundwater_layer_1_water__depth`, `groundwater_layer_2_water__depth`, `canopy_water__depth`, `land_surface_depression_water__depth` | subbasins | m | written once into the saved state the next update starts from; can be set after the first update. In a subbasin with elevation bands (temperature-index snow), each band keeps its own stores, and every band's is set to the value |
+| `soil_water__depth`, `groundwater_layer~first_water__depth`, `groundwater_layer~second_water__depth`, `land_vegetation_canopy_water__depth`, `land_surface_depression_water__depth` | subbasins | m | written once into the saved state the next update starts from; can be set after the first update. In a subbasin with elevation bands (temperature-index snow), each band keeps its own stores, and every band's is set to the value |
 
 A gage input holds until set again; NaN (the start) means the gage reads its own series. Values are written to DSS
 in double precision in the project's units (temperature in deg F for an English met model, deg C for a metric one), so
@@ -173,11 +175,11 @@ and `volume`.
 - **Instantaneous series** (`INST-VAL`: flows, stores) have a point at the update's start and one at each step to its
   end: 25 points for a day of hourly steps. An update's first point is the update before's last, bit for bit.
 - **Period series** (`PER-CUM`, `PER-AVER`: depths over each step, air temperature) have one point per step, labelled
-  at the step's end: 24 for a day of hourly steps. Their sum (depths) is the variable's `_last_update` total.
+  at the step's end: 24 for a day of hourly steps. Their sum (depths) is the variable's last-update total.
 - **`volume`** is given for `FLOW` at an element that writes `FLOW-CUMULATIVE`: the volume HEC-HMS integrated over
-  the update, the value of `element_water__flow_volume_last_update`. Following the rule that a volume is HEC-HMS's
-  own, the wrapper gives it as HEC-HMS computed it and leaves the comparison with the points to the caller. HEC-HMS
-  4.14 integrates its flow as a trapezoid over each step: on Tifton, River Bend, Tenk, Castro and the Saline-Raisin
+  the update, the value of `element_water~outgoing__last-update_time_integral_of_volume_flow_rate`. Following the
+  rule that a volume is HEC-HMS's own, the wrapper gives it as HEC-HMS computed it and leaves the comparison with
+  the points to the caller. HEC-HMS 4.14 integrates its flow as a trapezoid over each step: on Tifton, River Bend, Tenk, Castro and the Saline-Raisin
   model, the volume and the trapezoid of the points agree to rounding (`docs/restart-tests.md`, "Series and saved
   runs").
 - `window=-1` (the last update) is always there. Earlier ones are read back from the results file each window kept,

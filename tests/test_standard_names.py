@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hechms_bmi.bmi import _RESULTS, _STATES, GAGE_INPUTS, LAST_UPDATE, HecHmsBmi
+from hechms_bmi.bmi import _RESULTS, _STATES, GAGE_INPUTS, HecHmsBmi, last_update
 
 from conftest import HOME
 
@@ -31,7 +31,7 @@ def _wrapper_names() -> dict[str, tuple[str, str]]:
             out[name] = ("out", HecHmsBmi._units(param))
         else:
             units = "m3" if how == "volume" else "m"
-            out[name] = out[name + LAST_UPDATE] = ("out", units)
+            out[name] = out[last_update(name)] = ("out", units)
     for name, units, _ in GAGE_INPUTS.values():
         out[name] = ("in, out", units)
     for name in _STATES:

@@ -25,8 +25,9 @@ m.initialize("tifton.toml")       # the project, the run, HEC-HMS's install, a d
 gages = m.object_ids(m.get_var_grid("atmosphere_water__precipitation_leq-volume_flux"))   # ["Gage 38"]
 m.set_value("atmosphere_water__precipitation_leq-volume_flux", np.array([0.01 / 86400]))  # 10 mm over the day
 m.update()                        # one day of HEC's own HEC-HMS, from the state it saved last
-q = m.get_value_ptr("element_water__volume_flow_rate")       # each element's outflow, m3 s-1
-recharge = m.get_value_ptr("aquifer_water__recharge_depth_last_update")   # m, per subbasin
+q = m.get_value_ptr("element_water~outgoing__volume_flow_rate")       # each element's outflow, m3 s-1
+# m per subbasin, over the update: water leaving the lowest groundwater layer
+recharge = m.get_value_ptr("soil_water_sat-zone_top__last-update_time_integral_of_recharge_volume_flux")
 hourly = m.series("Station I")    # the day's hourly flow as HEC-HMS computed it: times (s), values (m3 s-1), volume
 m.save_state("saved/day1")        # load_state in a new model continues the run bit for bit
 m.finalize()
