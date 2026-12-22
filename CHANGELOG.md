@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (2026-12-21)
+## 0.5.0 (2026-12-22)
 
 The BMI's names are CSDMS Standard Names, on conventions shared with the other wrappers, so one quantity has one
 name in each. Names change outright, with no aliases.
