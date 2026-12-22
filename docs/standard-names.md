@@ -4,7 +4,7 @@ hechms-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Four of the 57 are on it.
+so most names here are new: built by the rules, not on the registry. Four of the 55 are on it.
 
 The table lists every name the wrapper can return. Which ones a model has depends on the project: a variable is
 there only if the run writes the HEC-HMS series it comes from, or reads the gage it sets (`docs/bmi.md`). Every
@@ -61,8 +61,6 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `groundwater_layer_2_water__outflow_depth_last_update` | out | m | new | `land_surface_water__baseflow_volume_flux` | `OUTFLOW-GW-2` | layer 2's lateral outflow over the last update |
 | `groundwater_layer_1_water__percolation_depth` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-GW-1` | percolation from layer 1 to layer 2, running total |
 | `groundwater_layer_1_water__percolation_depth_last_update` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-GW-1` | percolation from layer 1 to layer 2 over the last update |
-| `groundwater_layer_2_water__percolation_depth` | out | m | new | `soil_water_sat-zone_top__time_integral_of_recharge_volume_flux` | `PERC-GW-2` | percolation out of layer 2, leaving HEC-HMS (the same series as `AQUIFER RECHARGE`), running total |
-| `groundwater_layer_2_water__percolation_depth_last_update` | out | m | new | `soil_water_sat-zone_top__recharge_volume_flux` | `PERC-GW-2` | percolation out of layer 2 over the last update |
 | `groundwater_layer_1_water__baseflow_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__baseflow_volume_flux` | `FLOW-BASE-1` | layer 1's linear reservoir baseflow at the update's end |
 | `groundwater_layer_2_water__baseflow_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water__baseflow_volume_flux` | `FLOW-BASE-2` | layer 2's linear reservoir baseflow at the update's end |
 | `canopy_water__throughfall_depth` | out | m | new | `land_vegetation_canopy_water__throughfall_volume_flux` | `EXCESS-CANOPY` | water leaving the canopy for the snowpack or the ground, running total |

@@ -482,14 +482,16 @@ PASS_THROUGH = {"Initial Gw1 Storage Percent": "50", "Initial Gw2 Storage Percen
                 "Groundwater 2 Storage Capacity": "1.0",
                 "Groundwater 2 Maximum Percolation": "19.68", "Groundwater 2 Routing Coefficient": "10000",
                 "GW-2 Initial Baseflow": "0"}
+# layer 2's percolation (PERC-GW-2) is the aquifer recharge, which the BMI gives under that name alone
 GW = ("groundwater_layer_1_water__outflow_depth", "groundwater_layer_2_water__outflow_depth",
-      "groundwater_layer_1_water__percolation_depth", "groundwater_layer_2_water__percolation_depth")
+      "groundwater_layer_1_water__percolation_depth", "aquifer_water__recharge_depth")
 
 
 def test_groundwater_layers(engine, sample):
     """Each layer's outflow and percolation over each update are HEC-HMS's own over that day in the unbroken run,
-    and with the stores they close each layer's balance; layer 2's percolation is the aquifer recharge. Set up as
-    a pass-through, layer 2 sends nearly all its water to the aquifer and makes almost no baseflow."""
+    and with the stores they close each layer's balance; layer 2's percolation is the aquifer recharge, and the
+    BMI has no second name for it. Set up as a pass-through, layer 2 sends nearly all its water to the aquifer and
+    makes almost no baseflow."""
     one, prj = _tifton(sample), _tifton(sample)
     for p in (one, prj):
         edit_file(p.folder / "Tifton.basin", "Subbasin", "74006", PASS_THROUGH)
@@ -497,6 +499,7 @@ def test_groundwater_layers(engine, sample):
     engine.compute(one.hms, RUN)
     m = _model(prj)
     assert set(GW) <= set(m.get_output_var_names())
+    assert not any("layer_2_water__percolation" in v for v in m.get_output_var_names())
     for v in GW:
         assert m.get_var_units(v) == "m" and m.get_var_units(v + "_last_update") == "m"
         assert m.get_var_grid(v) == m.get_var_grid("aquifer_water__recharge_depth")
@@ -520,7 +523,6 @@ def test_groundwater_layers(engine, sample):
             in2 = got[GW[2]] - got[GW[3]] - got[GW[1]]
             assert new[0][0] - stores[0][0] == pytest.approx(in1, abs=1e-12)
             assert new[1][0] - stores[1][0] == pytest.approx(in2, abs=1e-12)
-        assert got[GW[3]] == m.get_value_ptr("aquifer_water__recharge_depth_last_update")[0]
         stores, day = new, day + 1
     totals = {v: m.get_value_ptr(v)[0] for v in GW}
     assert totals[GW[2]] > 1e-4  # layer 1 percolated
