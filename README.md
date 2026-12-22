@@ -13,7 +13,7 @@ if HEC asks. It contains no HEC software: you install HEC-HMS yourself, under HE
 through HEC's published scripting interface and the project files HEC-HMS reads and writes; it does not decompile
 or modify HEC-HMS.
 
-**Status:** 0.4.0, released 2026-12-18 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
+**Status:** 0.5.0, released 2026-12-22 ([PyPI](https://pypi.org/project/hechms-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.25065253)); alpha, expect changes. Tested on HEC-HMS 4.14's macOS build on Apple silicon, and its Linux build in Docker
 and natively on Linux (COMPATIBILITY.md). Passes CSDMS's BMI conformance tests (bmi-tester).
 
 ```python
@@ -25,8 +25,9 @@ m.initialize("tifton.toml")       # the project, the run, HEC-HMS's install, a d
 gages = m.object_ids(m.get_var_grid("atmosphere_water__precipitation_leq-volume_flux"))   # ["Gage 38"]
 m.set_value("atmosphere_water__precipitation_leq-volume_flux", np.array([0.01 / 86400]))  # 10 mm over the day
 m.update()                        # one day of HEC's own HEC-HMS, from the state it saved last
-q = m.get_value_ptr("element_water__volume_flow_rate")       # each element's outflow, m3 s-1
-recharge = m.get_value_ptr("aquifer_water__recharge_depth_last_update")   # m, per subbasin
+q = m.get_value_ptr("element_water~outgoing__volume_flow_rate")       # each element's outflow, m3 s-1
+# m per subbasin, over the update: water leaving the lowest groundwater layer
+recharge = m.get_value_ptr("soil_water_sat-zone_top__last-update_time_integral_of_recharge_volume_flux")
 hourly = m.series("Station I")    # the day's hourly flow as HEC-HMS computed it: times (s), values (m3 s-1), volume
 m.save_state("saved/day1")        # load_state in a new model continues the run bit for bit
 m.finalize()
@@ -111,6 +112,12 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
   initialized afresh continues it, bit for bit as the run that never stopped.
 - **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.
   A window with an `ERROR` in HEC-HMS's log stops the model.
+
+### Standard names
+
+Variable names follow the CSDMS Standard Names rules. The registry was last updated in 2016, so 53 of the 57 names
+are new, built by those rules; 4 are on it. `docs/standard-names.md` lists each name with its status, the closest
+registry name and the HEC-HMS series it comes from, and `tests/test_standard_names.py` holds it to the code.
 
 ## How it works
 
@@ -202,7 +209,7 @@ the wrapper refuses).
   updates and runs saved and continued in a new process (`series_restart_check.py`), where each input
   is read (`read_source.py`), which spellings HEC-HMS takes in its files (`probe_keywords.py`), and groundwater
   layer 2 as a pass-through to a groundwater model (`gw_pass_through.py`).
-- `docs/`: the BMI (`bmi.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
+- `docs/`: the BMI (`bmi.md`), its variables' standard names (`standard-names.md`), HEC-HMS notes (`hechms-notes.md`), and the restart tests (`restart-tests.md`).
 
 ## License
 

@@ -35,7 +35,6 @@ from .engine import DEFAULT_IMAGE, Engine
 from .project import (Project, blocks, dss_interval, dss_time, edit_file, find_block, get_prop,
                       hec_minutes)
 
-LAST_UPDATE = "_last_update"
 INPUT_RAIN = "atmosphere_water__precipitation_leq-volume_flux"
 INPUT_FLOW = "boundary_water__volume_flow_rate"
 INPUT_TEMP = "atmosphere_bottom_air__temperature"
@@ -53,58 +52,66 @@ STATE_VALUES = "values.npz"
 STATE_FORMAT = 1
 
 # HEC-HMS result parameter -> (variable, grid, how): "end" the value at the window's end, "sum" the window's total
-# (a running total and a _last_update total), "volume" HEC-HMS's cumulative volume, which restarts at 0 each window,
+# (a running total and its last-update total), "volume" HEC-HMS's cumulative volume, which restarts at 0 each window,
 # "mean" the mean of the window's period averages
 _RESULTS = {
-    "FLOW": ("element_water__volume_flow_rate", "elements", "end"),
-    "FLOW-CUMULATIVE": ("element_water__flow_volume", "elements", "volume"),
+    "FLOW": ("element_water~outgoing__volume_flow_rate", "elements", "end"),
+    "FLOW-CUMULATIVE": ("element_water~outgoing__time_integral_of_volume_flow_rate", "elements", "volume"),
     "FLOW-BASE": ("subbasin_water__baseflow_volume_flow_rate", "subbasins", "end"),
     "FLOW-DIRECT": ("subbasin_water__direct_runoff_volume_flow_rate", "subbasins", "end"),
-    "STORAGE-CANOPY": ("canopy_water__depth", "subbasins", "end"),
+    "STORAGE-CANOPY": ("land_vegetation_canopy_water__depth", "subbasins", "end"),
     "STORAGE-SURFACE": ("land_surface_depression_water__depth", "subbasins", "end"),
     "STORAGE-SOIL": ("soil_water__depth", "subbasins", "end"),
-    "STORAGE-GW-1": ("groundwater_layer_1_water__depth", "subbasins", "end"),
-    "STORAGE-GW-2": ("groundwater_layer_2_water__depth", "subbasins", "end"),
+    "STORAGE-GW-1": ("groundwater_layer~first_water__depth", "subbasins", "end"),
+    "STORAGE-GW-2": ("groundwater_layer~second_water__depth", "subbasins", "end"),
     "MOISTURE DEFICIT": ("soil_water__moisture_deficit_depth", "subbasins", "end"),
-    "PRECIP-INC": ("atmosphere_water__precipitation_depth", "subbasins", "sum"),
-    "PRECIP-EXCESS": ("land_surface_water__runoff_depth", "subbasins", "sum"),
-    "PRECIP-LOSS": ("land_surface_water__loss_depth", "subbasins", "sum"),
-    "INFILTRATION": ("soil_surface_water__infiltration_depth", "subbasins", "sum"),
-    "ET-POTENTIAL": ("land_surface_water__potential_evapotranspiration_depth", "subbasins", "sum"),
-    "ET-CANOPY": ("canopy_water__evaporation_depth", "subbasins", "sum"),
-    "ET-SURFACE": ("land_surface_depression_water__evaporation_depth", "subbasins", "sum"),
-    "ET-SOIL": ("soil_water__evapotranspiration_depth", "subbasins", "sum"),
-    "PERC-SOIL": ("soil_water__percolation_depth", "subbasins", "sum"),
-    "AQUIFER RECHARGE": ("aquifer_water__recharge_depth", "subbasins", "sum"),
-    # soil moisture accounting's groundwater layers: each one's lateral outflow (to its baseflow reservoir) and
-    # percolation (layer 1's to layer 2, layer 2's out of HEC-HMS, the same series as AQUIFER RECHARGE), and the
-    # baseflow each layer's linear reservoir gives
-    "OUTFLOW-GW-1": ("groundwater_layer_1_water__outflow_depth", "subbasins", "sum"),
-    "OUTFLOW-GW-2": ("groundwater_layer_2_water__outflow_depth", "subbasins", "sum"),
-    "PERC-GW-1": ("groundwater_layer_1_water__percolation_depth", "subbasins", "sum"),
-    "PERC-GW-2": ("groundwater_layer_2_water__percolation_depth", "subbasins", "sum"),
-    "FLOW-BASE-1": ("groundwater_layer_1_water__baseflow_volume_flow_rate", "subbasins", "end"),
-    "FLOW-BASE-2": ("groundwater_layer_2_water__baseflow_volume_flow_rate", "subbasins", "end"),
-    "EXCESS-CANOPY": ("canopy_water__throughfall_depth", "subbasins", "sum"),
+    "PRECIP-INC": ("atmosphere_water__time_integral_of_precipitation_leq-volume_flux", "subbasins", "sum"),
+    "PRECIP-EXCESS": ("land_surface_water__time_integral_of_runoff_volume_flux", "subbasins", "sum"),
+    "PRECIP-LOSS": ("land_surface_water__time_integral_of_loss_volume_flux", "subbasins", "sum"),
+    "INFILTRATION": ("soil_surface_water__time_integral_of_infiltration_volume_flux", "subbasins", "sum"),
+    "ET-POTENTIAL": ("land_surface_water__time_integral_of_potential_evapotranspiration_volume_flux", "subbasins",
+                     "sum"),
+    "ET-CANOPY": ("land_vegetation_canopy_water__time_integral_of_evaporation_volume_flux", "subbasins", "sum"),
+    "ET-SURFACE": ("land_surface_depression_water__time_integral_of_evaporation_volume_flux", "subbasins", "sum"),
+    "ET-SOIL": ("soil_water__time_integral_of_evapotranspiration_volume_flux", "subbasins", "sum"),
+    "PERC-SOIL": ("soil_water__time_integral_of_percolation_volume_flux", "subbasins", "sum"),
+    "AQUIFER RECHARGE": ("soil_water_sat-zone_top__time_integral_of_recharge_volume_flux", "subbasins", "sum"),
+    # soil moisture accounting's groundwater layers: each one's lateral outflow (to its baseflow reservoir), layer 1's
+    # percolation to layer 2, and the baseflow each layer's linear reservoir gives. Layer 2's percolation (PERC-GW-2)
+    # is left out: it is the same series as AQUIFER RECHARGE, value for value
+    "OUTFLOW-GW-1": ("groundwater_layer~first_water~outgoing__time_integral_of_volume_flux", "subbasins", "sum"),
+    "OUTFLOW-GW-2": ("groundwater_layer~second_water~outgoing__time_integral_of_volume_flux", "subbasins", "sum"),
+    "PERC-GW-1": ("groundwater_layer~first_water__time_integral_of_percolation_volume_flux", "subbasins", "sum"),
+    "FLOW-BASE-1": ("groundwater_layer~first_water__baseflow_volume_flow_rate", "subbasins", "end"),
+    "FLOW-BASE-2": ("groundwater_layer~second_water__baseflow_volume_flow_rate", "subbasins", "end"),
+    "EXCESS-CANOPY": ("land_vegetation_canopy_water__time_integral_of_throughfall_volume_flux", "subbasins", "sum"),
     # temperature-index snowmelt (HEC-HMS writes the subbasin's, area-weighted over its elevation bands)
     "SWE": ("snowpack__liquid-equivalent_depth", "subbasins", "end"),
-    "LIQUID WATER": ("snowpack_liquid_water__depth", "subbasins", "end"),
+    "LIQUID WATER": ("snowpack_water~liquid__depth", "subbasins", "end"),
     "COLD CONTENT": ("snowpack__cold_content_liquid-equivalent_depth", "subbasins", "end"),
-    "SNOW COVERED AREA PERCENT": ("land_surface__snow_cover_area_fraction", "subbasins", "end"),
-    "PRECIP-LWASS": ("land_surface_water__rain_and_snowmelt_depth", "subbasins", "sum"),
-    "TEMPERATURE-AIR": ("land_surface_air__temperature", "subbasins", "mean"),
+    "SNOW COVERED AREA PERCENT": ("land_surface~snow-covered__area_fraction", "subbasins", "end"),
+    "PRECIP-LWASS": ("land_surface_water__time_integral_of_rain-and-snowmelt_volume_flux", "subbasins", "sum"),
+    "TEMPERATURE-AIR": ("atmosphere_bottom_air__last-update_time_average_of_temperature", "subbasins", "mean"),
     "ELEVATION": ("reservoir_water_surface__elevation", "reservoirs", "end"),
     "STORAGE": ("reservoir_water__volume", "reservoirs", "end"),
     "FLOW-DIVERSION": ("diversion_water__volume_flow_rate", "diversions", "end"),
 }
 # states that can be set: variable -> (state file key, which occurrence in the subbasin's block)
 _STATES = {
-    "canopy_water__depth": ("Canopy Storage", 0),
+    "land_vegetation_canopy_water__depth": ("Canopy Storage", 0),
     "land_surface_depression_water__depth": ("Surface Storage", 0),
     "soil_water__depth": ("Soil Storage", 0),
-    "groundwater_layer_1_water__depth": ("Groundwater Storage", 0),
-    "groundwater_layer_2_water__depth": ("Groundwater Storage", 1),
+    "groundwater_layer~first_water__depth": ("Groundwater Storage", 0),
+    "groundwater_layer~second_water__depth": ("Groundwater Storage", 1),
 }
+
+
+def last_update(name: str) -> str:
+    """A running total's name -> the name of its total over the last update (``...__time_integral_of_...`` ->
+    ``...__last-update_time_integral_of_...``)."""
+    return name.replace("__time_integral_of_", "__last-update_time_integral_of_", 1)
+
+
 # HEC-DSS units -> SI
 _SI = {"IN": 0.0254, "MM": 0.001, "CM": 0.01, "FT": 0.3048, "M": 1.0,
        "CFS": 0.028316846592, "CMS": 1.0, "M3/S": 1.0,
@@ -188,8 +195,8 @@ class WindowSeries:
     flows, stores) has a point at the update's start and one at each step to its end; a period series (``PER-CUM``,
     ``PER-AVER``: depths over each step, air temperature) has one per step, each labelled at its step's end.
     ``volume`` (m3), for ``FLOW``, is the outflow volume over the update as HEC-HMS integrated it (its
-    ``FLOW-CUMULATIVE`` at the update's end, as ``element_water__flow_volume_last_update`` gives it); None for
-    other series or an element that writes no cumulative volume. NaN where HEC-HMS wrote a missing value."""
+    ``FLOW-CUMULATIVE`` at the update's end, as ``element_water~outgoing__last-update_time_integral_of_volume_flow_rate``
+    gives it); None for other series or an element that writes no cumulative volume. NaN where HEC-HMS wrote a missing value."""
 
     element: str
     param: str
@@ -226,9 +233,10 @@ class HecHmsBmi(Bmi):
         keep_results = false                   # keep each window's results DSS in run_dir/results
 
     Time is in seconds since the control's start. Values are in SI (m, m3, m s-1, m3 s-1), at the end of the last
-    update; depths and volumes ending in ``_last_update`` are HEC-HMS's totals over it, and the same names without
-    the suffix are running totals. Before the first update, values are NaN and totals 0. The variables are the
-    ones this run writes: ``initialize`` computes the run's first time step once to see which.
+    update; depths and volumes named ``...__last-update_time_integral_of_...`` are HEC-HMS's totals over it, and the
+    same names with ``time_integral_of_`` alone are running totals. Before the first update, values are NaN and
+    totals 0. The variables are the ones this run writes: ``initialize`` computes the run's first time step once to
+    see which.
     """
 
     _name = "HEC-HMS (hechms-bmi)"
@@ -465,7 +473,7 @@ class HecHmsBmi(Bmi):
                 else:
                     u = "m3" if how == "volume" else "m"
                     self._vars[name] = _Var(g, u, np.zeros(n))
-                    self._vars[name + LAST_UPDATE] = _Var(g, u, np.zeros(n))
+                    self._vars[last_update(name)] = _Var(g, u, np.zeros(n))
             self._where.setdefault(name, []).append((ids.index(s.element), s))
         for kind, (var, units, _) in GAGE_INPUTS.items():
             gages = self._gages[kind]
@@ -645,7 +653,7 @@ class HecHmsBmi(Bmi):
             _, _, how = _RESULTS[where[0][1].param]
             var = self._vars[name]
             if how in ("sum", "volume"):
-                last = self._vars[name + LAST_UPDATE].value
+                last = self._vars[last_update(name)].value
                 last[:] = 0.0
             for i, s in where:
                 rec = got.get(s.path)
@@ -938,9 +946,10 @@ class HecHmsBmi(Bmi):
           snowmelt and the ET methods computed from temperature (Hamon).
         - ``land_surface_water__potential_evapotranspiration_volume_flux`` (m s-1, at least 0), on the ET gages the
           met model's subbasins read (its "Specified ET" method): the potential ET, held the same way.
-        - Subbasin states (``soil_water__depth``, ``groundwater_layer_1_water__depth``, ``..._layer_2_...``,
-          ``canopy_water__depth``, ``land_surface_depression_water__depth``; m, at least 0): written into the saved
-          state the next update starts from, once. They can be set after the first update. Before it they read NaN
+        - Subbasin states (``soil_water__depth``, ``groundwater_layer~first_water__depth``,
+          ``groundwater_layer~second_water__depth``, ``land_vegetation_canopy_water__depth``,
+          ``land_surface_depression_water__depth``; m, at least 0): written into the saved state the next update
+          starts from, once. They can be set after the first update. Before it they read NaN
           (no state saved yet), and setting NaN back is taken as the nothing it changes. In a subbasin with elevation
           bands (temperature-index snow), every band's store is set to the value.
         """

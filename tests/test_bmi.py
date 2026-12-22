@@ -11,10 +11,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hechms_bmi.bmi import INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi
+from hechms_bmi.bmi import INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi, last_update
 from hechms_bmi.project import Project, edit_file, hec_minutes
 
 from conftest import HOME
+
+AIR_MEAN = "atmosphere_bottom_air__last-update_time_average_of_temperature"  # the subbasin's, over the update
+PET_LAST = "land_surface_water__last-update_time_integral_of_potential_evapotranspiration_volume_flux"
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
@@ -86,7 +89,7 @@ def _flows_by_day(m: HecHmsBmi, set_before=None) -> list[np.ndarray]:
         if set_before:
             set_before(m)
         m.update()
-        out.append(m.get_value_ptr("element_water__volume_flow_rate").copy())
+        out.append(m.get_value_ptr("element_water~outgoing__volume_flow_rate").copy())
     return out
 
 
@@ -104,7 +107,7 @@ def test_stepped_matches_one_run(engine, sample):
     one.set_states(RUN, None, None, None, dss_file="one.dss")
     engine.compute(one.hms, RUN)
     m = _model(prj)
-    assert m.object_ids(m.get_var_grid("element_water__volume_flow_rate")) == ["74006", "Station I"]
+    assert m.object_ids(m.get_var_grid("element_water~outgoing__volume_flow_rate")) == ["74006", "Station I"]
     assert m.get_input_var_names()[0] == INPUT_RAIN
     got = _flows_by_day(m)
     soil = m.get_value_ptr("soil_water__depth").copy()
@@ -128,7 +131,8 @@ def test_rain_on_a_gage(sample):
     rate = 0.01 / 86400  # 10 mm a day
     m.set_value(INPUT_RAIN, np.array([rate]))
     m.update()
-    assert m.get_value_ptr("atmosphere_water__precipitation_depth_last_update")[0] == pytest.approx(0.01, rel=1e-12)
+    rain = m.get_value_ptr("atmosphere_water__last-update_time_integral_of_precipitation_leq-volume_flux")[0]
+    assert rain == pytest.approx(0.01, rel=1e-12)
     m.set_value(INPUT_RAIN, np.array([np.nan]))  # the gage's own record again
     m.update()
     m.finalize()
@@ -154,11 +158,11 @@ def test_source_and_diversion_flows(engine, sample):
     assert m.object_ids(g) == ["In gage", "Dv gage"]
     m.set_value(INPUT_FLOW, np.array([2.0, 0.1]))
     m.update()
-    el = m.object_ids(m.get_var_grid("element_water__volume_flow_rate"))
-    q = m.get_value_ptr("element_water__volume_flow_rate")
+    el = m.object_ids(m.get_var_grid("element_water~outgoing__volume_flow_rate"))
+    q = m.get_value_ptr("element_water~outgoing__volume_flow_rate")
     assert q[el.index("In")] == pytest.approx(2.0, rel=1e-12)
     assert m.get_value_ptr("diversion_water__volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
-    vol = m.get_value_ptr("element_water__flow_volume_last_update")[el.index("In")]
+    vol = m.get_value_ptr("element_water~outgoing__last-update_time_integral_of_volume_flow_rate")[el.index("In")]
     assert vol == pytest.approx(2.0 * 86400, rel=1e-9)
     m.finalize()
 
@@ -176,7 +180,8 @@ def test_set_state(sample):
             m.set_value("soil_water__depth", soil / 2)
             assert m.get_value_ptr("soil_water__depth")[0] == soil[0] / 2
         m.update()
-        runs[case] = (m.get_value_ptr("soil_water__depth")[0], m.get_value_ptr("element_water__volume_flow_rate")[1])
+        runs[case] = (m.get_value_ptr("soil_water__depth")[0],
+                      m.get_value_ptr("element_water~outgoing__volume_flow_rate")[1])
         m.finalize()
     assert runs["same"] == runs["as is"]
     assert runs["half"][0] < 0.6 * runs["as is"][0]
@@ -205,8 +210,8 @@ def test_snow_stepped_matches_one_run(engine, sample):
     one.set_states(RUN, None, None, None, dss_file="one.dss")
     engine.compute(one.hms, RUN)
     m = _model(prj)
-    names = ("snowpack__liquid-equivalent_depth", "snowpack_liquid_water__depth",
-             "snowpack__cold_content_liquid-equivalent_depth", "element_water__volume_flow_rate")
+    names = ("snowpack__liquid-equivalent_depth", "snowpack_water~liquid__depth",
+             "snowpack__cold_content_liquid-equivalent_depth", "element_water~outgoing__volume_flow_rate")
     got = []
     while m.get_current_time() < m.get_end_time():
         m.update()
@@ -237,21 +242,21 @@ def test_temperature_on_a_gage(engine, sample):
     m.set_value(INPUT_TEMP, np.array([-15.0]))
     m.set_value(INPUT_RAIN, np.array([0.02 / 86400]))  # 20 mm, all of it snow
     m.update()
-    assert m.get_value_ptr("land_surface_air__temperature")[0] == pytest.approx(-15.0, abs=1e-9)
+    assert m.get_value_ptr(AIR_MEAN)[0] == pytest.approx(-15.0, abs=1e-9)
     swe = m.get_value_ptr("snowpack__liquid-equivalent_depth")[0]
-    assert m.get_value_ptr("land_surface_water__rain_and_snowmelt_depth_last_update")[0] == 0.0
+    assert m.get_value_ptr("land_surface_water__last-update_time_integral_of_rain-and-snowmelt_volume_flux")[0] == 0.0
     # the bands started with 0 and 25.4 mm (0.6 and 0.4 of the area): 10.16 mm, plus the day's snow less the canopy's
-    assert swe == pytest.approx(0.01016 + m.get_value_ptr("canopy_water__throughfall_depth_last_update")[0],
-                                rel=1e-9)
-    cold_pet = m.get_value_ptr("land_surface_water__potential_evapotranspiration_depth_last_update")[0]
+    fall = m.get_value_ptr("land_vegetation_canopy_water__last-update_time_integral_of_throughfall_volume_flux")[0]
+    assert swe == pytest.approx(0.01016 + fall, rel=1e-9)
+    cold_pet = m.get_value_ptr(PET_LAST)[0]
     m.set_value(INPUT_TEMP, np.array([10.0]))
     m.set_value(INPUT_RAIN, np.array([0.0]))
     m.update()
     # Hamon's ET is computed from the same temperature
-    assert m.get_value_ptr("land_surface_water__potential_evapotranspiration_depth_last_update")[0] > 2 * cold_pet
-    assert m.get_value_ptr("land_surface_air__temperature")[0] == pytest.approx(10.0, abs=1e-9)
+    assert m.get_value_ptr(PET_LAST)[0] > 2 * cold_pet
+    assert m.get_value_ptr(AIR_MEAN)[0] == pytest.approx(10.0, abs=1e-9)
     assert m.get_value_ptr("snowpack__liquid-equivalent_depth")[0] < swe
-    assert m.get_value_ptr("land_surface_water__rain_and_snowmelt_depth_last_update")[0] > 0.0
+    assert m.get_value_ptr("land_surface_water__last-update_time_integral_of_rain-and-snowmelt_volume_flux")[0] > 0.0
     m.finalize()
 
 
@@ -262,7 +267,7 @@ def test_et_on_a_gage(engine, sample):
     rate = 0.004 / 86400  # 4 mm a day
     m.set_value(INPUT_PET, np.array([rate]))
     m.update()
-    pet = m.get_value_ptr("land_surface_water__potential_evapotranspiration_depth_last_update")[0]
+    pet = m.get_value_ptr(PET_LAST)[0]
     assert pet == pytest.approx(0.004, rel=1e-12)
     m.set_value(INPUT_PET, np.array([np.nan]))  # the gage's own series again
     m.update()
@@ -320,8 +325,8 @@ def test_series_over_updates(sample):
         assert (s.units, s.kind, s.param, s.start, s.end) == ("m3 s-1", "INST-VAL", "FLOW",
                                                              m.get_current_time() - 86400, m.get_current_time())
         assert s.times[0] == s.start and s.times[-1] == s.end and len(s.times) == 25
-        assert s.values[-1] == m.get_value_ptr("element_water__volume_flow_rate")[1]
-        assert s.volume == m.get_value_ptr("element_water__flow_volume_last_update")[1]
+        assert s.values[-1] == m.get_value_ptr("element_water~outgoing__volume_flow_rate")[1]
+        assert s.volume == m.get_value_ptr("element_water~outgoing__last-update_time_integral_of_volume_flow_rate")[1]
         trap = float(np.sum((s.values[1:] + s.values[:-1]) / 2 * np.diff(s.times)))
         assert s.volume == pytest.approx(trap, rel=1e-13, abs=0)
         first.append(s.values[0])
@@ -330,7 +335,8 @@ def test_series_over_updates(sample):
         assert rain.kind == "PER-CUM" and len(rain.times) == 24 and rain.times[0] == s.start + 3600
         assert rain.volume is None
         assert rain.values.sum() == pytest.approx(
-            m.get_value_ptr("atmosphere_water__precipitation_depth_last_update")[0], rel=1e-12)
+            m.get_value_ptr("atmosphere_water__last-update_time_integral_of_precipitation_leq-volume_flux")[0],
+            rel=1e-12)
     assert all(a == b.values[-1] for a, b in zip(first[1:], got[:-1]))
     early = m.series("Station I", window=0)  # read back from the window's kept results
     assert np.array_equal(early.values, got[0].values) and np.array_equal(early.times, got[0].times)
@@ -413,11 +419,11 @@ def test_save_and_load_continue_bit_for_bit(sample, tmp_path):
     assert sorted(p.name for p in saved.iterdir()) == ["bmi_w00001.state", "manifest.json", "values.npz"]
 
     second = _model(prj, run_dir="second")
-    ptr = second.get_value_ptr("element_water__volume_flow_rate")
+    ptr = second.get_value_ptr("element_water~outgoing__volume_flow_rate")
     second.load_state(saved)
     assert second.get_current_time() == 2 * 86400 and len(second.windows) == 2
-    assert ptr is second.get_value_ptr("element_water__volume_flow_rate")
-    assert np.array_equal(ptr, rows[1]["element_water__volume_flow_rate"])
+    assert ptr is second.get_value_ptr("element_water~outgoing__volume_flow_rate")
+    assert np.array_equal(ptr, rows[1]["element_water~outgoing__volume_flow_rate"])
     assert second.get_value_ptr(INPUT_RAIN)[0] == 0.015 / 86400
     assert second.series("Station I").volume == rows[1]["Station I|FLOW|vol"][0]
     for k in (2, 3):
@@ -482,14 +488,18 @@ PASS_THROUGH = {"Initial Gw1 Storage Percent": "50", "Initial Gw2 Storage Percen
                 "Groundwater 2 Storage Capacity": "1.0",
                 "Groundwater 2 Maximum Percolation": "19.68", "Groundwater 2 Routing Coefficient": "10000",
                 "GW-2 Initial Baseflow": "0"}
-GW = ("groundwater_layer_1_water__outflow_depth", "groundwater_layer_2_water__outflow_depth",
-      "groundwater_layer_1_water__percolation_depth", "groundwater_layer_2_water__percolation_depth")
+# layer 2's percolation (PERC-GW-2) is the aquifer recharge, which the BMI gives under that name alone
+GW = ("groundwater_layer~first_water~outgoing__time_integral_of_volume_flux",
+      "groundwater_layer~second_water~outgoing__time_integral_of_volume_flux",
+      "groundwater_layer~first_water__time_integral_of_percolation_volume_flux",
+      "soil_water_sat-zone_top__time_integral_of_recharge_volume_flux")
 
 
 def test_groundwater_layers(engine, sample):
     """Each layer's outflow and percolation over each update are HEC-HMS's own over that day in the unbroken run,
-    and with the stores they close each layer's balance; layer 2's percolation is the aquifer recharge. Set up as
-    a pass-through, layer 2 sends nearly all its water to the aquifer and makes almost no baseflow."""
+    and with the stores they close each layer's balance; layer 2's percolation is the aquifer recharge, and the
+    BMI has no second name for it. Set up as a pass-through, layer 2 sends nearly all its water to the aquifer and
+    makes almost no baseflow."""
     one, prj = _tifton(sample), _tifton(sample)
     for p in (one, prj):
         edit_file(p.folder / "Tifton.basin", "Subbasin", "74006", PASS_THROUGH)
@@ -497,34 +507,34 @@ def test_groundwater_layers(engine, sample):
     engine.compute(one.hms, RUN)
     m = _model(prj)
     assert set(GW) <= set(m.get_output_var_names())
+    assert not any("layer~second_water__time_integral_of_percolation" in v for v in m.get_output_var_names())
     for v in GW:
-        assert m.get_var_units(v) == "m" and m.get_var_units(v + "_last_update") == "m"
-        assert m.get_var_grid(v) == m.get_var_grid("aquifer_water__recharge_depth")
-    assert m.get_var_units("groundwater_layer_2_water__baseflow_volume_flow_rate") == "m3 s-1"
+        assert m.get_var_units(v) == "m" and m.get_var_units(last_update(v)) == "m"
+        assert m.get_var_grid(v) == m.get_var_grid("soil_water_sat-zone_top__time_integral_of_recharge_volume_flux")
+    assert m.get_var_units("groundwater_layer~second_water__baseflow_volume_flow_rate") == "m3 s-1"
     names = ("OUTFLOW-GW-1", "OUTFLOW-GW-2", "PERC-GW-1", "PERC-GW-2")
     paths = {n: f"//74006/{n}//1Hour/RUN:1970 simulation/" for n in names}
     ref = engine.read(one.folder / "one.dss", list(paths.values()), arrays=True)
-    stores = [m.get_value_ptr(f"groundwater_layer_{k}_water__depth").copy() for k in (1, 2)]
+    stores = [m.get_value_ptr(f"groundwater_layer~{k}_water__depth").copy() for k in ("first", "second")]
     day = 0
     while m.get_current_time() < m.get_end_time():
         m.update()
-        got = {v: m.get_value_ptr(v + "_last_update")[0] for v in GW}
+        got = {v: m.get_value_ptr(last_update(v))[0] for v in GW}
         for v, n in zip(GW, names):
             assert ref[paths[n]]["times"][0] == hec_minutes(one.window(RUN)[0]) + 60  # a period series' first step
             want = ref[paths[n]]["values"][24 * day: 24 * day + 24].sum() * 0.0254
             assert got[v] == pytest.approx(want, rel=1e-12, abs=1e-15)
-        perc_soil = m.get_value_ptr("soil_water__percolation_depth_last_update")[0]
-        new = [m.get_value_ptr(f"groundwater_layer_{k}_water__depth").copy() for k in (1, 2)]
+        perc_soil = m.get_value_ptr("soil_water__last-update_time_integral_of_percolation_volume_flux")[0]
+        new = [m.get_value_ptr(f"groundwater_layer~{k}_water__depth").copy() for k in ("first", "second")]
         if day:  # the stores are known from the first update's end
             in1 = perc_soil - got[GW[2]] - got[GW[0]]
             in2 = got[GW[2]] - got[GW[3]] - got[GW[1]]
             assert new[0][0] - stores[0][0] == pytest.approx(in1, abs=1e-12)
             assert new[1][0] - stores[1][0] == pytest.approx(in2, abs=1e-12)
-        assert got[GW[3]] == m.get_value_ptr("aquifer_water__recharge_depth_last_update")[0]
         stores, day = new, day + 1
     totals = {v: m.get_value_ptr(v)[0] for v in GW}
     assert totals[GW[2]] > 1e-4  # layer 1 percolated
     assert totals[GW[3]] > 0.99 * totals[GW[2]]  # and layer 2 passed it on
     assert totals[GW[1]] < 1e-3 * totals[GW[3]]
-    assert 0 < m.get_value_ptr("groundwater_layer_2_water__baseflow_volume_flow_rate")[0] < 1e-3
+    assert 0 < m.get_value_ptr("groundwater_layer~second_water__baseflow_volume_flow_rate")[0] < 1e-3
     m.finalize()
