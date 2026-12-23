@@ -115,8 +115,8 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
 
 ### Standard names
 
-Variable names follow the CSDMS Standard Names rules. The registry was last updated in 2016, so 53 of the 57 names
-are new, built by those rules; 4 are on it. `docs/standard-names.md` lists each name with its status, the closest
+Variable names follow the CSDMS Standard Names rules. The registry was last updated in 2016, so 50 of the 55 names
+are new, built by those rules; 5 are on it. `docs/standard-names.md` lists each name with its status, the closest
 registry name and the HEC-HMS series it comes from, and `tests/test_standard_names.py` holds it to the code.
 
 ## How it works
