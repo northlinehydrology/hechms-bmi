@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-25)
 
 Two names broke CSDMS's naming conventions. One covered two quantities. The other used a process as its object.
 Both are fixed. Code that sets a specified diversion's flow or reads what a diversion took must change. Names change
