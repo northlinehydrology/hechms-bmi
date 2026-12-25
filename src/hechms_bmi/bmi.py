@@ -7,7 +7,7 @@ unbroken one).
 
 The wrapper exposes the project as it is built. Its inputs are the time series the run already reads: the
 precipitation, air temperature and evapotranspiration gages its met model uses, and the flow gages its sources and
-diversions use. It adds no elements and
+specified diversions use. It adds no elements and
 changes no methods. In its working copy it changes only what stepping needs: the run's window, its saved states,
 the DSS file results go to, and, once an input is set, where that gage's series is read from.
 
@@ -36,13 +36,17 @@ from .project import (Project, blocks, dss_interval, dss_time, edit_file, find_b
                       hec_minutes)
 
 INPUT_RAIN = "atmosphere_water__precipitation_leq-volume_flux"
-INPUT_FLOW = "boundary_water__volume_flow_rate"
+INPUT_FLOW = "boundary_water__volume_flow_rate"                       # a source's flow gage: the flow it adds
+INPUT_DEMAND = "channel_water__diversion_demand_volume_flow_rate"     # a specified diversion's: the flow it asks for
 INPUT_TEMP = "atmosphere_bottom_air__temperature"
 INPUT_PET = "land_surface_water__potential_evapotranspiration_volume_flux"
-# gage kind -> (input variable, its units, the gage type HEC-HMS gives it in the gage file)
+# gage kind -> (input variable, its units, the gage type HEC-HMS gives it in the gage file). "flow" is a flow gage
+# that sources (gage flow) read, "diversion" one that specified diversions read
 GAGE_INPUTS = {"precipitation": (INPUT_RAIN, "m s-1", "precipitation"), "flow": (INPUT_FLOW, "m3 s-1", "flow"),
                "temperature": (INPUT_TEMP, "degC", "temperature"),
-               "evapotranspiration": (INPUT_PET, "m s-1", "evapotranspiration")}
+               "evapotranspiration": (INPUT_PET, "m s-1", "evapotranspiration"),
+               "diversion": (INPUT_DEMAND, "m3 s-1", "flow")}
+FLOW_KINDS = ("flow", "diversion")
 ELEMENTS = ("Subbasin", "Reach", "Junction", "Reservoir", "Source", "Sink", "Diversion")
 MARKER = ".hechms-bmi"
 RUN_DSS = "bmi_window.dss"
@@ -212,7 +216,7 @@ class WindowSeries:
 @dataclass
 class _Gage:
     name: str
-    kind: str       # "precipitation", "flow", "temperature" or "evapotranspiration"
+    kind: str       # a key of GAGE_INPUTS
     original: dict  # the gage's own Data Source Type, Filename and Pathname
     readers: list[str]
     now: dict | None = None  # what the working copy's gage file says now (None: its own)
@@ -342,7 +346,8 @@ class HecHmsBmi(Bmi):
     def _read_basin(self) -> None:
         lines = _lines(self.project.basin_file(self.run))
         self._elements: list[tuple[str, str, float, float]] = []  # kind, name, x, y
-        self._flow_readers: dict[str, list[str]] = {}
+        # flow gage -> the sources (gage flow) that read it, and -> the specified diversions
+        self._flow_readers: dict[str, dict[str, list[str]]] = {k: {} for k in FLOW_KINDS}
         for b in blocks(lines):
             if b.kind not in ELEMENTS:
                 continue
@@ -352,15 +357,16 @@ class HecHmsBmi(Bmi):
                 g = get_prop(lines, b, "Flow Gage")
                 method = get_prop(lines, b, "Flow Method") or get_prop(lines, b, "Flow Diverter") or ""
                 if g and method in ("GAGE_FLOW", "Specified"):
-                    self._flow_readers.setdefault(g, []).append(b.name)
+                    kind = "flow" if b.kind == "Source" else "diversion"
+                    self._flow_readers[kind].setdefault(g, []).append(b.name)
         top = find_block(lines, "Basin")
         self._basin_units = (get_prop(lines, top, "Unit System") or "English").lower()
         self._xy = {name: (x, y) for _, name, x, y in self._elements}
 
     def _read_gages(self) -> None:
         """The gages the met model's subbasins read (precipitation; air temperature, with the met model's "Gage"
-        method; evapotranspiration, with its "Specified ET" method), and the flow gages sources and diversions read.
-        Each is a gage of the matching type in the gage file (docs/hechms-notes.md)."""
+        method; evapotranspiration, with its "Specified ET" method), the flow gages sources read, and those
+        specified diversions read. Each is a gage of the matching type in the gage file (docs/hechms-notes.md)."""
         gage_file = self.project.gage_file
         glines = _lines(gage_file) if gage_file.exists() else []
         defined = {b.name: b for b in blocks(glines) if b.kind == "Gage"}
@@ -384,9 +390,7 @@ class HecHmsBmi(Bmi):
                     if gb is not None and (get_prop(glines, gb, "Gage Type") or "").lower() == GAGE_INPUTS[kind][2]:
                         read[kind].setdefault(g, []).append(b.name)
         self._gages: dict[str, list[_Gage]] = {k: [] for k in GAGE_INPUTS}
-        for kind, found in (("precipitation", read["precipitation"]), ("flow", self._flow_readers),
-                            ("temperature", read["temperature"]),
-                            ("evapotranspiration", read["evapotranspiration"])):
+        for kind, found in {**read, **self._flow_readers}.items():
             for g, readers in found.items():
                 if g not in defined:
                     raise KeyError(f"gage {g!r} is used but not defined in {gage_file.name}")
@@ -486,6 +490,11 @@ class HecHmsBmi(Bmi):
                            float(np.mean([p[1] for p in pts])) if pts else math.nan))
             g = grid(f"{kind} gages", [gg.name for gg in gages], xy)
             self._vars[var] = _Var(g, units, np.full(len(gages), np.nan))
+        # a flow gage that both a source and a specified diversion read is one series in HEC-HMS, so a node on both
+        # grids: (its index on the sources' flow gages, its index on the diversions')
+        names = {k: [gg.name for gg in self._gages[k]] for k in FLOW_KINDS}
+        self._shared = [(i, names["diversion"].index(g)) for i, g in enumerate(names["flow"])
+                        if g in names["diversion"]]
         self._inputs = tuple(v for v, _, _ in GAGE_INPUTS.values() if v in self._vars) + tuple(
             n for n in _STATES if n in self._vars)
 
@@ -549,10 +558,14 @@ class HecHmsBmi(Bmi):
         dt = timedelta(minutes=self._interval)
         e = dss_interval(self._interval)
         n = int((end - start) / dt)
+        done = set()  # a gage on two grids (a flow gage a source and a specified diversion read) is written once
         for kind, (var, _, _) in GAGE_INPUTS.items():
             if var not in self._vars:
                 continue
             for gg, q in zip(self._gages[kind], self._vars[var].value):
+                if gg.name in done:
+                    continue
+                done.add(gg.name)
                 if math.isnan(q):
                     self._point(gg, None)
                     continue
@@ -938,9 +951,12 @@ class HecHmsBmi(Bmi):
         - ``atmosphere_water__precipitation_leq-volume_flux`` (m s-1, at least 0), on the precipitation gages the met
           model reads: the gage's rain, constant over each following update, until set again. NaN gives the gage back
           its own series. Every subbasin reading the gage takes it as its met method says (its own gage, or a weight).
-        - ``boundary_water__volume_flow_rate`` (m3 s-1), on the flow gages that sources (gage flow) and specified
-          diversions read: the flow, held the same way. HEC-HMS caps a diversion at the element's inflow;
-          ``diversion_water__volume_flow_rate`` gives what it took.
+        - ``boundary_water__volume_flow_rate`` (m3 s-1), on the flow gages that sources (gage flow) read: the flow a
+          source adds, held the same way.
+        - ``channel_water__diversion_demand_volume_flow_rate`` (m3 s-1), on the flow gages that specified diversions
+          read: the flow a diversion asks for, held the same way. HEC-HMS caps a diversion at the element's inflow;
+          ``diversion_water__volume_flow_rate`` gives what it took. A flow gage that both a source and a specified
+          diversion read is one series, on both grids: setting it through either name sets both.
         - ``atmosphere_bottom_air__temperature`` (degC), on the temperature gages the met model's subbasins read
           (its "Gage" air temperature method): the air temperature, held the same way. It drives temperature-index
           snowmelt and the ET methods computed from temperature (Hamon).
@@ -959,7 +975,7 @@ class HecHmsBmi(Bmi):
         inds = np.atleast_1d(np.asarray(inds, dtype=int))
         src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
         var = self._vars[name]
-        if name in (INPUT_RAIN, INPUT_FLOW, INPUT_TEMP, INPUT_PET):
+        if name in (INPUT_RAIN, INPUT_FLOW, INPUT_DEMAND, INPUT_TEMP, INPUT_PET):
             if np.any(~np.isnan(src) & ~np.isfinite(src)):
                 raise ValueError(f"{name}: values must be finite, or NaN for the gage's own")
             if name in (INPUT_RAIN, INPUT_PET) and np.any(src < 0):
@@ -967,6 +983,11 @@ class HecHmsBmi(Bmi):
             if name == INPUT_TEMP and np.any(src < -273.15):
                 raise ValueError(f"{name}: below absolute zero")
             var.value[inds] = src
+            if name in (INPUT_FLOW, INPUT_DEMAND) and self._shared:  # a gage on both flow grids: one series
+                other = self._vars[INPUT_DEMAND if name == INPUT_FLOW else INPUT_FLOW].value
+                for i, j in self._shared:
+                    here, there = (i, j) if name == INPUT_FLOW else (j, i)
+                    other[there] = var.value[here]
             return
         if self._state is None:
             # no saved state to write into before the first update; a state equal to its value now changes

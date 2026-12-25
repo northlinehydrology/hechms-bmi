@@ -7,11 +7,11 @@ For each case:
    every element; each update's first point against the update before's last. Each update's ``volume`` (HEC-HMS's
    own) against the trapezoid of its points (decision 1.2 of the HEC-RAS slot design: measured, not adjusted).
 2. **Save and continue.** The stepped run again, with inputs set on some updates and held on others (rain, air
-   temperature, ET and flow gages, where the run has them; NaN some days, giving a gage its own series back) and a
-   soil water state set just before the save, so the save carries held inputs and a state not yet written. Saved
-   after update k; a new Python process initializes the model afresh, ``load_state``s and runs the rest. Every
-   output variable after every update, and every series of every update, against the run that never stopped: bit
-   for bit (tolerance 0).
+   temperature, ET, and the flow gages sources and diversions read, where the run has them; NaN some days, giving a
+   gage its own series back) and a soil water state set just before the save, so the save carries held inputs and a
+   state not yet written. Saved after update k; a new Python process initializes the model afresh, ``load_state``s
+   and runs the rest. Every output variable after every update, and every series of every update, against the run
+   that never stopped: bit for bit (tolerance 0).
 
     uv run python scripts/series_restart_check.py tifton river_bend tenk castro tifton_snow saline
 
@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from hechms_bmi.bmi import GAGE_INPUTS, INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi
+from hechms_bmi.bmi import GAGE_INPUTS, INPUT_DEMAND, INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi
 from hechms_bmi.engine import Engine
 from hechms_bmi.project import Project, hec_minutes
 
@@ -84,7 +84,8 @@ def config(out: Path, prj: Project, run: str, step: timedelta, name: str) -> Pat
 # what is set before update k (counted from 0): inputs on every third update, NaN (the gage's own series) on
 # every seventh; held otherwise
 _SETS = {INPUT_RAIN: lambda k: (k % 4) * 0.004 / 86400, INPUT_TEMP: lambda k: -5.0 + 2.5 * (k % 6),
-         INPUT_PET: lambda k: (1 + k % 3) * 0.001 / 86400, INPUT_FLOW: lambda k: 0.05 * (1 + k % 2)}
+         INPUT_PET: lambda k: (1 + k % 3) * 0.001 / 86400, INPUT_FLOW: lambda k: 0.05 * (1 + k % 2),
+         INPUT_DEMAND: lambda k: 0.05 * (1 + k % 2)}
 
 
 def drive(m: HecHmsBmi, k: int, save_at: int) -> None:

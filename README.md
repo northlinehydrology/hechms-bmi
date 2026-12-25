@@ -98,9 +98,10 @@ The wrapper exposes the project as built (`docs/bmi.md`). It adds no elements an
 that needs a source, a diversion or a gage the project lacks builds it into the project first.
 
 - **Inputs** are the time series the run already reads: rain, air temperature and potential ET on each gage its met
-  model uses, and the flow on each flow gage its sources and specified diversions use, held constant over each update
-  until set again. Air temperature drives temperature-index snowmelt and Hamon ET.
-  Soil moisture accounting's stores (soil, groundwater layers, canopy, surface) can be set in the saved state.
+  model uses, the flow a source adds on each flow gage its sources read, and the flow a specified diversion asks for
+  on each flow gage its diversions read, held constant over each update until set again. Air temperature drives
+  temperature-index snowmelt and Hamon ET. Soil moisture accounting's stores (soil, groundwater layers, canopy,
+  surface) can be set in the saved state.
 - **Outputs** are what the run writes: each element's flow and outflow volume; each subbasin's baseflow, direct
   runoff, stores, snowpack (water equivalent, liquid water, cold content, snow cover), air temperature, and rain,
   losses, infiltration, ET, percolation, rain and snowmelt reaching the ground, and aquifer recharge over the update;
@@ -115,7 +116,7 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
 
 ### Standard names
 
-Variable names follow the CSDMS Standard Names rules. The registry was last updated in 2016, so 50 of the 55 names
+Variable names follow the CSDMS Standard Names rules. The registry was last updated in 2016, so 51 of the 56 names
 are new, built by those rules; 5 are on it. `docs/standard-names.md` lists each name with its status, the closest
 registry name and the HEC-HMS series it comes from, and `tests/test_standard_names.py` holds it to the code.
 
