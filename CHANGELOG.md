@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+Two names broke CSDMS's naming conventions. One covered two quantities. The other used a process as its object.
+Both are fixed. Code that sets a specified diversion's flow or reads what a diversion took must change. Names change
+outright, with no aliases.
+
+- A specified diversion's flow is its own input. `boundary_water__volume_flow_rate` took a source's flow and a
+  specified diversion's alike, so a positive value added water at a source and took it at a diversion. Sources keep
+  the name, on the flow gages sources read. The flow a specified diversion asks for is
+  `channel_water__diversion_demand_volume_flow_rate` (m3 s-1), on a new grid of the flow gages specified diversions
+  read. That grid is numbered after the others.
+- A flow gage that both a source and a specified diversion read is one series in HEC-HMS. It is on both grids.
+  Setting either name sets both.
+- What a diversion took (`FLOW-DIVERSION`) is `channel_water__diversion_volume_flow_rate`. Its object is no longer
+  the process `diversion`.
+- Old name -> new name:
+  - `boundary_water__volume_flow_rate` on a flow gage specified diversions read ->
+    `channel_water__diversion_demand_volume_flow_rate`
+  - `boundary_water__volume_flow_rate` on a flow gage sources read -> unchanged
+  - `diversion_water__volume_flow_rate` -> `channel_water__diversion_volume_flow_rate`
+- The other 53 names already followed the conventions and are unchanged. There are 56 names now, 5 of them on the
+  registry. hspf-bmi gives a reach outflow demand and what it took the same two names. swatplus-bmi gives water
+  allocation's take from a channel the same name as what a diversion took here.
+- A state saved by 0.5.0 from a model with a diversion won't load: its variables differ.
+- `tests/test_standard_names.py` also fails a name whose object is a process, or whose quantity part doesn't end in
+  its base quantity. `docs/standard-names.md` gives the rule and why the diversion names use `channel_water`.
+
 ## 0.5.0 (2026-12-22)
 
 The BMI's names are CSDMS Standard Names, on conventions shared with the other wrappers, so one quantity has one
