@@ -171,7 +171,7 @@ def test_source_and_diversion_flows(engine, sample):
     el = m.object_ids(m.get_var_grid("element_water~outgoing__volume_flow_rate"))
     q = m.get_value_ptr("element_water~outgoing__volume_flow_rate")
     assert q[el.index("In")] == pytest.approx(2.0, rel=1e-12)
-    assert m.get_value_ptr("diversion_water__volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
+    assert m.get_value_ptr("channel_water__diversion_volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
     vol = m.get_value_ptr("element_water~outgoing__last-update_time_integral_of_volume_flow_rate")[el.index("In")]
     assert vol == pytest.approx(2.0 * 86400, rel=1e-9)
     m.finalize()
@@ -188,7 +188,7 @@ def test_a_gage_a_source_and_a_diversion_both_read(engine, sample):
     m.update()
     el = m.object_ids(m.get_var_grid("element_water~outgoing__volume_flow_rate"))
     assert m.get_value_ptr("element_water~outgoing__volume_flow_rate")[el.index("In")] == pytest.approx(0.1, rel=1e-12)
-    assert m.get_value_ptr("diversion_water__volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
+    assert m.get_value_ptr("channel_water__diversion_volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
     m.finalize()
 
 

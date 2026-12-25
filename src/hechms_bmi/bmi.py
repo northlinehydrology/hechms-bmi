@@ -98,7 +98,7 @@ _RESULTS = {
     "TEMPERATURE-AIR": ("atmosphere_bottom_air__last-update_time_average_of_temperature", "subbasins", "mean"),
     "ELEVATION": ("reservoir_water_surface__elevation", "reservoirs", "end"),
     "STORAGE": ("reservoir_water__volume", "reservoirs", "end"),
-    "FLOW-DIVERSION": ("diversion_water__volume_flow_rate", "diversions", "end"),
+    "FLOW-DIVERSION": ("channel_water__diversion_volume_flow_rate", "diversions", "end"),
 }
 # states that can be set: variable -> (state file key, which occurrence in the subbasin's block)
 _STATES = {
@@ -955,8 +955,8 @@ class HecHmsBmi(Bmi):
           source adds, held the same way.
         - ``channel_water__diversion_demand_volume_flow_rate`` (m3 s-1), on the flow gages that specified diversions
           read: the flow a diversion asks for, held the same way. HEC-HMS caps a diversion at the element's inflow;
-          ``diversion_water__volume_flow_rate`` gives what it took. A flow gage that both a source and a specified
-          diversion read is one series, on both grids: setting it through either name sets both.
+          ``channel_water__diversion_volume_flow_rate`` gives what it took. A flow gage that both a source and a
+          specified diversion read is one series, on both grids: setting it through either name sets both.
         - ``atmosphere_bottom_air__temperature`` (degC), on the temperature gages the met model's subbasins read
           (its "Gage" air temperature method): the air temperature, held the same way. It drives temperature-index
           snowmelt and the ET methods computed from temperature (Hamon).
