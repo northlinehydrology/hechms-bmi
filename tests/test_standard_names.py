@@ -21,6 +21,12 @@ DOC = ROOT / "docs" / "standard-names.md"
 REGISTRY = Path(__file__).resolve().parent / "data" / "csdms_names.txt"
 # CSDMS Standard Names grammar (csdms/standard_names_registry README; standard_names package)
 CSN = re.compile(r"^[a-z]([a-zA-Z0-9~-]|_(?!_))*(__)[a-z0-9]([a-z0-9~-]|_(?!_))*[a-z0-9]$")
+# the words from CSDMS's list of process names (csdms.colorado.edu/wiki/CSN_Process_Names) that these names use. A
+# process goes in the quantity part, before the base quantity; an object is never a process
+PROCESSES = {"baseflow", "demand", "diversion", "evaporation", "evapotranspiration", "infiltration", "loss",
+             "percolation", "precipitation", "recharge", "runoff", "throughfall"}
+# the base quantity that ends every quantity part here
+BASE = re.compile(r"(^|[_-])(volume_flow_rate|volume_flux|depth|volume|elevation|temperature|area_fraction)$")
 
 
 def _wrapper_names() -> dict[str, tuple[str, str]]:
@@ -67,6 +73,13 @@ def _table() -> dict[str, dict[str, str]]:
 def test_names_follow_the_grammar():
     bad = [n for n in _wrapper_names() if not CSN.match(n)]
     assert not bad, f"not CSDMS Standard Names by the grammar: {bad}"
+
+
+def test_processes_go_before_the_base_quantity():
+    for name in _wrapper_names():
+        obj, quantity = name.split("__")
+        assert not PROCESSES & set(re.split(r"[_~-]", obj)), f"{name}: a process names the object"
+        assert BASE.search(quantity), f"{name}: the quantity doesn't end in its base quantity"
 
 
 def test_registry_is_the_pinned_one():

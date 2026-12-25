@@ -75,7 +75,8 @@ All grids are points, at HEC-HMS's canvas coordinates (the basin's projection, f
 | precipitation gages | each precipitation gage the met model's subbasins read, at the mean of those subbasins' positions |
 | temperature gages | each air temperature gage the met model's subbasins read (its `Gage` air temperature method), placed the same way |
 | evapotranspiration gages | each ET gage the met model's subbasins read (its `Specified ET` method), placed the same way |
-| flow gages | each flow gage that sources and specified diversions read, at the mean of their positions |
+| flow gages | each flow gage that sources (gage flow) read, at the mean of their positions |
+| diversion gages | each flow gage that specified diversions read, placed the same way. A gage that sources and specified diversions both read is one series, so it is on both grids |
 
 ## Outputs
 
@@ -115,7 +116,7 @@ Each name's CSDMS Standard Name status is in `docs/standard-names.md`.
 | `atmosphere_bottom_air__last-update_time_average_of_temperature` | subbasins | degC | `TEMPERATURE-AIR`, the mean over the last update of HEC-HMS's period averages |
 | `reservoir_water_surface__elevation` | reservoirs | m | `ELEVATION` |
 | `reservoir_water__volume` | reservoirs | m3 | `STORAGE` |
-| `diversion_water__volume_flow_rate` | diversions | m3 s-1 | `FLOW-DIVERSION`: what the diversion took |
+| `channel_water__diversion_volume_flow_rate` | diversions | m3 s-1 | `FLOW-DIVERSION`: what the diversion took |
 
 With soil moisture accounting, each groundwater layer closes over every update: the change in its depth is its
 inflow (`soil_water__time_integral_of_percolation_volume_flux` for layer 1, layer 1's percolation for layer 2) less
@@ -133,7 +134,8 @@ totals 0.
 | Variable | Grid | Units | How |
 |---|---|---|---|
 | `atmosphere_water__precipitation_leq-volume_flux` | precipitation gages | m s-1 | the gage's rain, constant over each following update; every subbasin reading the gage takes it as the met method says (its own gage, or a weight) |
-| `boundary_water__volume_flow_rate` | flow gages | m3 s-1 | the flow a source adds or a specified diversion takes, constant over each following update; HEC-HMS caps a diversion at its inflow (`diversion_water__volume_flow_rate` reports what it took) |
+| `boundary_water__volume_flow_rate` | flow gages | m3 s-1 | the flow a source adds, constant over each following update |
+| `channel_water__diversion_demand_volume_flow_rate` | diversion gages | m3 s-1 | the flow a specified diversion asks for, constant over each following update; HEC-HMS caps a diversion at its inflow (`channel_water__diversion_volume_flow_rate` reports what it took). A gage that a source reads too is one series in HEC-HMS: setting either name sets both |
 | `atmosphere_bottom_air__temperature` | temperature gages | degC | the gage's air temperature, constant over each following update; it drives temperature-index snowmelt (rain or snow, melt, cold content) and the ET methods computed from temperature (Hamon) in every subbasin reading the gage |
 | `land_surface_water__potential_evapotranspiration_volume_flux` | evapotranspiration gages | m s-1 | the gage's potential ET, constant over each following update, for every subbasin reading it (`Specified ET`) |
 | `soil_water__depth`, `groundwater_layer~first_water__depth`, `groundwater_layer~second_water__depth`, `land_vegetation_canopy_water__depth`, `land_surface_depression_water__depth` | subbasins | m | written once into the saved state the next update starts from; can be set after the first update. In a subbasin with elevation bands (temperature-index snow), each band keeps its own stores, and every band's is set to the value |

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hechms_bmi.bmi import INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi, last_update
+from hechms_bmi.bmi import INPUT_DEMAND, INPUT_FLOW, INPUT_PET, INPUT_RAIN, INPUT_TEMP, HecHmsBmi, last_update
 from hechms_bmi.project import Project, edit_file, hec_minutes
 
 from conftest import HOME
@@ -140,30 +140,55 @@ def test_rain_on_a_gage(sample):
     assert "/ARS/000038/PRECIP-CUM/01APR1968/15MIN/OBS/" in gage
 
 
-def test_source_and_diversion_flows(engine, sample):
+def _source_and_diversion(engine, sample, diversion_gage: str = "Dv gage") -> Project:
+    """Tifton for two days with SOURCE_AND_DIVERSION at its outlet, subbasin 74006 draining to the diversion, and
+    the diversion reading ``diversion_gage``."""
     prj = _tifton(sample, days=2)
     basin = prj.folder / "Tifton.basin"
     text = basin.read_text()
     i = text.index("Basin Layer Properties:")
     basin.write_text(text[:i] + SOURCE_AND_DIVERSION + text[i:])
     edit_file(basin, "Subbasin", "74006", {"Downstream": "Dv"})
+    edit_file(basin, "Diversion", "Dv", {"Flow Gage": diversion_gage})
     prj.gage_file.write_text(prj.gage_file.read_text() + GAGES)
     a, b, _ = prj.window(RUN)
     hours = [int((a - timedelta(days=1) - __import__("datetime").datetime(1899, 12, 31)).total_seconds() // 60)
              + 60 * k for k in range(24 * 5)]
     for path in ("/USERS/IN/FLOW//1HOUR/OBS/", "/USERS/DV/FLOW//1HOUR/OBS/"):
         engine.write(prj.folder / "users.dss", path, hours, [0.0] * len(hours), "CFS", "INST-VAL")
-    m = _model(prj)
-    g = m.get_var_grid(INPUT_FLOW)
-    assert m.object_ids(g) == ["In gage", "Dv gage"]
-    m.set_value(INPUT_FLOW, np.array([2.0, 0.1]))
+    return prj
+
+
+def test_source_and_diversion_flows(engine, sample):
+    """A source's flow and a specified diversion's demand are two inputs, each on a grid of its own."""
+    m = _model(_source_and_diversion(engine, sample))
+    assert m.object_ids(m.get_var_grid(INPUT_FLOW)) == ["In gage"]
+    assert m.object_ids(m.get_var_grid(INPUT_DEMAND)) == ["Dv gage"]
+    assert m.get_var_grid(INPUT_FLOW) != m.get_var_grid(INPUT_DEMAND)
+    m.set_value(INPUT_FLOW, np.array([2.0]))
+    m.set_value(INPUT_DEMAND, np.array([0.1]))
     m.update()
     el = m.object_ids(m.get_var_grid("element_water~outgoing__volume_flow_rate"))
     q = m.get_value_ptr("element_water~outgoing__volume_flow_rate")
     assert q[el.index("In")] == pytest.approx(2.0, rel=1e-12)
-    assert m.get_value_ptr("diversion_water__volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
+    assert m.get_value_ptr("channel_water__diversion_volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
     vol = m.get_value_ptr("element_water~outgoing__last-update_time_integral_of_volume_flow_rate")[el.index("In")]
     assert vol == pytest.approx(2.0 * 86400, rel=1e-9)
+    m.finalize()
+
+
+def test_a_gage_a_source_and_a_diversion_both_read(engine, sample):
+    """A flow gage both a source and a specified diversion read is one series: a node on both grids, set as one."""
+    m = _model(_source_and_diversion(engine, sample, diversion_gage="In gage"))
+    assert m.object_ids(m.get_var_grid(INPUT_FLOW)) == ["In gage"]
+    assert m.object_ids(m.get_var_grid(INPUT_DEMAND)) == ["In gage"]
+    m.set_value(INPUT_FLOW, np.array([2.0]))
+    m.set_value(INPUT_DEMAND, np.array([0.1]))  # the same series: the source's flow is now 0.1 too
+    assert m.get_value_ptr(INPUT_FLOW)[0] == 0.1
+    m.update()
+    el = m.object_ids(m.get_var_grid("element_water~outgoing__volume_flow_rate"))
+    assert m.get_value_ptr("element_water~outgoing__volume_flow_rate")[el.index("In")] == pytest.approx(0.1, rel=1e-12)
+    assert m.get_value_ptr("channel_water__diversion_volume_flow_rate")[0] == pytest.approx(0.1, rel=1e-12)
     m.finalize()
 
 

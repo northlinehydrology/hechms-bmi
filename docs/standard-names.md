@@ -4,7 +4,7 @@ hechms-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Five of the 55 are on it.
+so most names here are new: built by the rules, not on the registry. Five of the 56 are on it.
 
 The table lists every name the wrapper can return. Which ones a model has depends on the project: a variable is
 there only if the run writes the HEC-HMS series it comes from, or reads the gage it sets (`docs/bmi.md`). Every
@@ -21,10 +21,24 @@ input is also an output.
   `volume_flow_rate`), the running total since the first update; `last-update_time_integral_of_` is the same total
   over the last update. Direction is an adjective on the object (`element_water~outgoing`), and so is which layer
   (`groundwater_layer~first`). The water table is the registry's `sat-zone_top`, the canopy its
-  `land_vegetation_canopy`.
+  `land_vegetation_canopy`. A process is a word on CSDMS's list of process names
+  ([csdms.colorado.edu/wiki/CSN_Process_Names](https://csdms.colorado.edu/wiki/CSN_Process_Names)), such as
+  `baseflow`, `percolation` or `diversion`. It goes in the quantity part, before the base quantity
+  (`subbasin_water__baseflow_volume_flow_rate`). An object is never a process. Each name is one quantity.
+- **Sources and diversions.** HEC-HMS reads a source's flow (gage flow) and a specified diversion's flow from flow
+  gages alike. They are two quantities with two names, each on a grid of its own. A source's flow keeps
+  `boundary_water__volume_flow_rate`. hecras-bmi uses that name for a flow set at a boundary. hspf-bmi uses it for
+  a reach inflow. The flow a specified diversion asks for is `channel_water__diversion_demand_volume_flow_rate`.
+  What a diversion took, by any method, is `channel_water__diversion_volume_flow_rate`. hspf-bmi gives a reach
+  outflow demand and what it took the same two names. `diversion` and `demand` are both on CSDMS's list of process
+  names. They go in the quantity part before the base quantity. The object is the registry's `channel_water`. A
+  HEC-HMS diversion takes from the flow in the stream network where it stands. hspf-bmi's reach and swatplus-bmi's
+  channel are that same water. The wrapper's own `element_water` would also fit. It was not chosen because it would
+  give one quantity a second name among the wrappers.
 
-`tests/test_standard_names.py` holds this table to the code: every name passes the CSN grammar, the table lists
-exactly the names the wrapper can return with their units and direction, and each status matches the registry.
+`tests/test_standard_names.py` holds this table to the code. Every name passes the CSN grammar. No object is a
+process, and every quantity part ends in its base quantity. The table lists exactly the names the wrapper can
+return, with their units and direction. Each status matches the registry.
 
 | BMI name | in/out | units | status | closest registry name | model variable | meaning |
 |---|---|---|---|---|---|---|
@@ -78,8 +92,9 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `atmosphere_bottom_air__last-update_time_average_of_temperature` | out | degC | new | `atmosphere_bottom_air__temperature` | `TEMPERATURE-AIR` | subbasin air temperature, the mean over the last update of HEC-HMS's period averages |
 | `reservoir_water_surface__elevation` | out | m | new | `channel_water_surface__elevation` | `ELEVATION` | reservoir pool elevation at the update's end |
 | `reservoir_water__volume` | out | m3 | new | `channel_water__volume` | `STORAGE` | reservoir storage at the update's end |
-| `diversion_water__volume_flow_rate` | out | m3 s-1 | new | `land_surface_water_sink__volume_flow_rate` | `FLOW-DIVERSION` | the flow a diversion took, at the update's end |
+| `channel_water__diversion_volume_flow_rate` | out | m3 s-1 | new | `land_surface_water_sink__volume_flow_rate` | `FLOW-DIVERSION` | the flow a diversion took, at the update's end |
 | `atmosphere_water__precipitation_leq-volume_flux` | in, out | m s-1 | registry | | a precipitation gage's series | rain on a precipitation gage the met model reads, constant over each following update |
-| `boundary_water__volume_flow_rate` | in, out | m3 s-1 | new | `land_surface_water_source__volume_flow_rate` | a flow gage's series | the flow a source (gage flow) adds or a specified diversion takes, constant over each following update |
+| `boundary_water__volume_flow_rate` | in, out | m3 s-1 | new | `land_surface_water_source__volume_flow_rate` | the series of a flow gage sources read | the flow a source (gage flow) adds, constant over each following update |
+| `channel_water__diversion_demand_volume_flow_rate` | in, out | m3 s-1 | new | `land_surface_water_sink__volume_flow_rate` | the series of a flow gage specified diversions read | the flow a specified diversion asks for, constant over each following update; HEC-HMS takes at most the diversion's inflow |
 | `atmosphere_bottom_air__temperature` | in, out | degC | registry | | a temperature gage's series | air temperature on a temperature gage the met model reads, constant over each following update |
 | `land_surface_water__potential_evapotranspiration_volume_flux` | in, out | m s-1 | new | `land_surface_water__potential_evaporation_volume_flux` | an ET gage's series (`Specified ET`) | potential ET on an ET gage the met model reads, constant over each following update |
