@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2026-12-27)
 
 - Window states no longer pile up. Each update deletes the state it started from once it has saved its own, and drops
   it from HEC-HMS's index of saved states, so `run_dir/basinStates` holds only the latest. A daily coupled run of 13
