@@ -235,6 +235,7 @@ class HecHmsBmi(Bmi):
         time_step = 86400                      # seconds per update(): a whole number of the control's time steps
         heap = "2g"                            # the JVM's memory cap
         keep_results = false                   # keep each window's results DSS in run_dir/results
+        keep_states = false                    # keep every window's saved state in run_dir's basinStates
 
     Time is in seconds since the control's start. Values are in SI (m, m3, m s-1, m3 s-1), at the end of the last
     update; depths and volumes named ``...__last-update_time_integral_of_...`` are HEC-HMS's totals over it, and the
@@ -270,6 +271,7 @@ class HecHmsBmi(Bmi):
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", self.run)
         self.run_dir = (base / cfg.get("run_dir", f"runs/{safe}")).resolve()
         self._keep_results = bool(cfg.get("keep_results", False))
+        self._keep_states = bool(cfg.get("keep_states", False))
 
         # the working copy: the project folder, without the run folder if it lies inside it
         if self.run_dir.exists():
@@ -549,6 +551,8 @@ class HecHmsBmi(Bmi):
             shutil.copy2(self.project.folder / RUN_DSS, kept)
             window["results"] = kept
         self.windows.append(window)
+        if not self._keep_states and self._state is not None:
+            self._drop_state(self._state)
         self._state = name
         self._k += 1
         self._t = t1
@@ -858,6 +862,30 @@ class HecHmsBmi(Bmi):
         except KeyError:
             return None
         return lines[b.start: b.end + 1]
+
+    def _drop_state(self, name: str) -> None:
+        """Delete a window's state once the next window has saved its own, and its entry in HEC-HMS's index.
+
+        A run saves a state at every update's end and starts the next update from it. Kept, they pile up: a daily
+        run of 13 years leaves 4,748 files (about 200 MB for a seven-subbasin basin) and an index of 4,748 entries.
+        Only the latest is needed to go on; ``save_state`` copies it out. The run's own
+        start state, from the project, is never a window's and is never deleted."""
+        self.project.state_file(name).unlink(missing_ok=True)
+        f = self._index_file()
+        if not f.is_file():
+            return
+        lines = _lines(f)
+        try:
+            b = find_block(lines, "Snapshot", name)
+        except KeyError:
+            return
+        end = b.end + 1
+        while end < len(lines) and not lines[end].strip():
+            end += 1
+        text = f.read_text(errors="replace")
+        nl = "\r\n" if "\r\n" in text else "\n"
+        rest = lines[:b.start] + lines[end:]
+        f.write_text(nl.join(rest) + (nl if rest else ""))
 
     def _register_snapshot(self, name: str, entry: list[str] | None) -> None:
         """List a loaded state in HEC-HMS's index of saved states, as HEC-HMS listed it when it saved it."""

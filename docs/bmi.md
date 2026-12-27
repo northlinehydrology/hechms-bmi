@@ -35,7 +35,14 @@ run_dir = "runs/a"                     # the working copy; default runs/<run> be
 time_step = 86400                      # seconds per update(): a whole number of the control's steps, at least two
 heap = "2g"                            # the JVM's memory cap
 keep_results = false                   # keep each window's results DSS in run_dir/results
+keep_states = false                    # keep every window's saved state in run_dir's basinStates
 ```
+
+Each update saves a HEC-HMS state at its end and starts the next update from it. Once the next update has saved its
+own, the one it started from is deleted, with its entry in HEC-HMS's index of saved states, so only the latest is
+left. A daily run of 13 years would otherwise leave 4,748 states (about 200 MB for a seven-subbasin basin) and an
+index as long. `keep_states = true` keeps them all, to read an earlier update's state; `save_state` copies the latest
+out either way. The run's own start state, from the project, is never deleted.
 
 `initialize` copies the project folder into `run_dir` (a folder it made before is removed and made again; any other
 existing folder is refused), checks that the run can be windowed, and starts one HEC-HMS session. It then computes
