@@ -304,7 +304,7 @@ def test_et_on_a_gage(engine, sample):
 def test_set_state_in_every_band(engine, sample):
     """With snow, each elevation band keeps its own soil moisture stores; setting soil water sets them all."""
     prj = _snowy(sample, engine, "hamon", datetime(1970, 1, 1, 1), 2)
-    m = _model(prj)
+    m = _model(prj, keep_states=True)  # reads the state an earlier update saved
     m.update()
     m.set_value("soil_water__depth", np.array([0.1]))
     state = m.windows[-1]["state"]
@@ -465,6 +465,26 @@ def test_save_and_load_continue_bit_for_bit(sample, tmp_path):
     third.update()
     assert not np.array_equal(third.get_value_ptr("soil_water__depth"), rows[2]["soil_water__depth"])
     third.finalize()
+
+
+def test_window_states_dont_pile_up(sample):
+    """Each update deletes the state it started from once it has saved its own, and drops it from HEC-HMS's index;
+    the results match a run that keeps them all (keep_states = true)."""
+    prj = _tifton(sample)
+    pruned = _model(prj, run_dir="pruned")
+    kept = _model(prj, run_dir="kept", keep_states=True)
+    for k in range(4):
+        pruned.update()
+        kept.update()
+        assert _same(_everything(pruned), _everything(kept))
+        folder = pruned.project.folder / "basinStates"
+        assert sorted(p.name for p in folder.glob("bmi_w*.state")) == [f"bmi_w{k:05d}.state"]
+        index = pruned._index_file().read_text()
+        assert [ln.split(":", 1)[1].strip() for ln in index.splitlines() if ln.startswith("Snapshot:")
+                and "bmi_w" in ln] == [f"bmi_w{k:05d}"]
+    assert len(list((kept.project.folder / "basinStates").glob("bmi_w*.state"))) == 4
+    pruned.finalize()
+    kept.finalize()
 
 
 def test_load_state_refuses(sample, tmp_path):

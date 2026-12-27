@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Window states no longer pile up. Each update deletes the state it started from once it has saved its own, and drops
+  it from HEC-HMS's index of saved states, so `run_dir/basinStates` holds only the latest. A daily coupled run of 13
+  years had left 4,748 states (197 MB) and an index of 4,748 entries; with them gone, a HEC-HMS day on that run's
+  last window took about 5-10 % less (measured on a busy machine). Results are unchanged: the test runs a pruned and
+  a kept model side by side and compares every variable at each update. `keep_states = true` keeps them all, as
+  before.
+
 ## 0.6.0 (2026-12-25)
 
 Two names broke CSDMS's naming conventions. One covered two quantities. The other used a process as its object.
