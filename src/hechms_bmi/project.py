@@ -123,6 +123,57 @@ def edit_file(path: Path, kind: str, name: str | None, props: dict[str, str | No
         f.write(nl.join(lines) + nl)
 
 
+# Basin file lines that say nothing about the model: when and how HEC-HMS's screens last drew or saved it.
+_NOTES = ("Last Modified Date", "Last Modified Time", "Description", "Label X", "Label Y", "Canvas X", "Canvas Y")
+# Numbers that size what a saved state holds, or say whose it is: changed, the state's values mean another amount of
+# water or belong to another store.
+_SHAPE = ("Area", "Percent of Subbasin", "Band Elevation", "Groundwater Layer")
+
+
+def _number(text: str) -> float | None:
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def basin_changes(saved: list[str], here: list[str]) -> tuple[list[tuple[str, str, str, float, float]], list[str]]:
+    """How two basin files differ: (parameters, everything else).
+
+    A parameter is a number that changed on a line both files have: (element kind, element, property, saved value,
+    value here). Everything else, as text, is what makes them different models: elements, connections, methods, gages,
+    properties one file lacks, and the numbers in ``_SHAPE`` or that count something (``GW-1 Number Reservoirs``)."""
+    def read(lines):
+        out = {}
+        for b in blocks(lines):
+            props = [tuple(x.strip() for x in ln.partition(":")[::2]) for ln in lines[b.start + 1: b.end] if ln.strip()]
+            out[b.kind, b.name] = [(k, v) for k, v in props if k not in _NOTES]
+        return out
+
+    a, b = read(saved), read(here)
+    params, other = [], []
+    other += [f"{k} {n!r} is only in the saved basin" for k, n in a if (k, n) not in b]
+    other += [f"{k} {n!r} isn't in the saved basin" for k, n in b if (k, n) not in a]
+    if not other and list(a) != list(b):
+        other.append("the elements are in another order")
+    for (kind, name), was in a.items():
+        now = b.get((kind, name))
+        if now is None:
+            continue
+        if [k for k, _ in was] != [k for k, _ in now]:
+            other.append(f"{kind} {name!r} has other properties")
+            continue
+        for (key, x), (_, y) in zip(was, now):
+            if x == y:
+                continue
+            u, v = _number(x), _number(y)
+            if u is None or v is None or key in _SHAPE or "Number" in key:
+                other.append(f"{kind} {name!r}: {key} {x!r} saved, {y!r} here")
+            elif u != v:
+                params.append((kind, name, key, u, v))
+    return params, other
+
+
 @dataclass
 class Project:
     """The files of one HEC-HMS project, by what the .hms file names."""

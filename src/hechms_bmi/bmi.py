@@ -32,7 +32,7 @@ import numpy as np
 from bmipy import Bmi
 
 from .engine import DEFAULT_IMAGE, Engine
-from .project import (Project, blocks, dss_interval, dss_time, edit_file, find_block, get_prop,
+from .project import (Project, basin_changes, blocks, dss_interval, dss_time, edit_file, find_block, get_prop,
                       hec_minutes)
 
 INPUT_RAIN = "atmosphere_water__precipitation_leq-volume_flux"
@@ -52,6 +52,7 @@ MARKER = ".hechms-bmi"
 RUN_DSS = "bmi_window.dss"
 INPUT_DSS = "bmi_inputs.dss"
 STATE_MANIFEST = "manifest.json"  # save_state's files
+STATE_BASIN = "model.basin"
 STATE_VALUES = "values.npz"
 STATE_FORMAT = 1
 
@@ -107,6 +108,14 @@ _STATES = {
     "soil_water__depth": ("Soil Storage", 0),
     "groundwater_layer~first_water__depth": ("Groundwater Storage", 0),
     "groundwater_layer~second_water__depth": ("Groundwater Storage", 1),
+}
+# The same stores' capacities in the basin file.
+_CAPACITIES = {
+    "land_vegetation_canopy_water__depth": "Canopy Storage Capacity",
+    "land_surface_depression_water__depth": "Surface Storage Capacity",
+    "soil_water__depth": "Soil Storage Capacity",
+    "groundwater_layer~first_water__depth": "Groundwater 1 Storage Capacity",
+    "groundwater_layer~second_water__depth": "Groundwater 2 Storage Capacity",
 }
 
 
@@ -288,6 +297,8 @@ class HecHmsBmi(Bmi):
         self.project = Project(self.run_dir / src.hms.name)
         prj = self.project
         self._identity = self._model_files()
+        self._basin_as_copied = prj.basin_file(self.run).read_bytes()
+        self.state_changes: dict[str, list[dict]] = {"parameters": [], "removed": []}
 
         self.start_datetime, end, self._interval = prj.window(self.run)
         self._end = (end - self.start_datetime).total_seconds()
@@ -798,13 +809,23 @@ class HecHmsBmi(Bmi):
             arrays[f"series.{i}.times"], arrays[f"series.{i}.values"] = t, v
         np.savez(folder / STATE_VALUES, **arrays)
         (folder / STATE_MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n")
+        (folder / STATE_BASIN).write_bytes(self._basin_as_copied)
         return folder
 
-    def load_state(self, folder: str | os.PathLike) -> None:
+    def load_state(self, folder: str | os.PathLike, parameters: str = "saved") -> None:
         """Continue a run that ``save_state`` saved, in this freshly initialized model: after ``initialize``, before
         the first update. The model must be the same: the same .hms, basin, met and gage files as copied, the same
         run, start, control interval and time step, and the same variables; anything else is refused. The control
-        may end later than the saved run's did, but not before the time saved."""
+        may end later than the saved run's did, but not before the time saved.
+
+        ``parameters="own"`` is a warm start with this model's parameters: numbers in the basin file (storage
+        capacities, rates, coefficients) may differ from the saved run's, and the saved stores carry on in it. The
+        elements, connections, methods, gages and areas must still be the same, and so must the .hms, met and gage
+        files. A store holding more than its capacity here is cut to it, since HEC-HMS would send the excess off as
+        runoff in the first steps. ``state_changes`` then lists each parameter that differs and the water removed
+        (docs/bmi.md, "Starting from a state with other parameters")."""
+        if parameters not in ("saved", "own"):
+            raise ValueError(f'load_state: parameters is "saved" or "own", not {parameters!r}')
         self._check_open()
         if self._k or self.windows:
             raise RuntimeError("load_state: after initialize, before the first update")
@@ -819,8 +840,14 @@ class HecHmsBmi(Bmi):
         here = {"run": self.run, "start": self.start_datetime.isoformat(), "interval_minutes": self._interval,
                 "time_step": self._step}
         diff = [f"{k} {man.get(k)!r} saved, {v!r} here" for k, v in here.items() if man.get(k) != v]
-        diff += [f"the {k} file differs from the one saved with" for k, h in self._identity.items()
-                 if man["model"].get(k) != h]
+        changed = [k for k, h in self._identity.items() if man["model"].get(k) != h]
+        params: list[tuple[str, str, str, float, float]] = []
+        if parameters == "own" and "basin" in changed:
+            changed.remove("basin")
+            params, other = basin_changes(self._saved_basin(folder, man["model"].get("basin")),
+                                          self._basin_as_copied.decode(errors="replace").splitlines())
+            diff += other
+        diff += [f"the {k} file differs from the one saved with" for k in changed]
         variables = {k: [v.grid, v.units, int(v.value.size)] for k, v in self._vars.items()}
         if man["variables"] != variables or man["grids"] != [g.ids for g in self._grids]:
             diff.append("the variables or their grids differ")
@@ -847,6 +874,86 @@ class HecHmsBmi(Bmi):
         self._last_points = points
         self.windows = [{**w, "start": datetime.fromisoformat(w["start"]), "end": datetime.fromisoformat(w["end"]),
                          **({"results": Path(w["results"])} if "results" in w else {})} for w in man["windows"]]
+        self.state_changes = {
+            "parameters": [dict(zip(("kind", "element", "property", "saved", "here"), x)) for x in params],
+            "removed": self._cap_stores(params)}
+
+    @staticmethod
+    def _saved_basin(folder: Path, sha: str | None) -> list[str]:
+        """The basin file a state was saved with. States from hechms-bmi 0.6.1 and earlier lack it: a copy put in
+        the folder will do, since its SHA-256 must be the manifest's."""
+        f = folder / STATE_BASIN
+        if not f.is_file():
+            raise FileNotFoundError(f"load_state: {folder} has no {STATE_BASIN} (hechms-bmi 0.6.1 and earlier didn't "
+                                    f"keep it). Copy "
+                                    f"the basin file the state was saved with there under that name; its SHA-256 is "
+                                    f"{sha}")
+        data = f.read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise ValueError(f"load_state: {f} isn't the basin file the state was saved with (SHA-256 {sha})")
+        return data.decode(errors="replace").splitlines()
+
+    def _cap_stores(self, params: list[tuple[str, str, str, float, float]]) -> list[dict]:
+        """Cut each store whose capacity changed to that capacity, where it holds more: in the state file (in every
+        elevation band), in the variable, and in a value set but not yet written. Returns what was removed, as mean
+        depths over the store's area."""
+        mm = 1.0 if self._basin_units == "metric" else 25.4
+        caps = {(e, key): here * mm for kind, e, key, _, here in params if kind == "Subbasin"}
+        if not caps:
+            return []
+        ids = self._grids[self._grid_index["subbasins"]].ids
+        path = lines = None
+        if self._state is not None:
+            path = self.project.state_file(self._state)
+            with open(path, newline="") as fh:
+                text = fh.read()
+            nl = "\r\n" if "\r\n" in text else "\n"
+            lines = text.splitlines()
+        removed, edited = [], False
+        for var, prop in _CAPACITIES.items():
+            for i, e in enumerate(ids):
+                cap = caps.get((e, prop))
+                if cap is None or var not in self._vars:
+                    continue
+                key, nth = _STATES[var]
+                if (var, i) in self._pending:  # set since the last update: it replaces the file's in every band
+                    before = self._pending[var, i]
+                    after = self._pending[var, i] = min(before, cap)
+                elif lines is not None:
+                    b = find_block(lines, "Subbasin", e)
+                    was, now = [], []
+                    for lo, hi in _bands(lines, b.start + 1, b.end):
+                        j = [j for j in range(lo, hi) if lines[j].strip().startswith(key + ":")][nth]
+                        x = float(lines[j].split(":", 1)[1])
+                        was.append(x)
+                        now.append(min(x, cap))
+                        if x > cap:
+                            lines[j] = lines[j][: lines[j].index(key)] + f"{key}: {cap!r}"
+                            edited = True
+                    w = self._band_shares(e, len(was))
+                    before, after = float(np.dot(w, was)), float(np.dot(w, now))
+                else:
+                    continue  # nothing has run: the start is the basin's own initial conditions
+                if after < before:
+                    self._vars[var].value[i] = after / 1000.0  # variables are in m, HEC-HMS's state in mm
+                    removed.append({"element": e, "variable": var, "saved_mm": before, "here_mm": after,
+                                    "removed_mm": before - after})
+        if edited:
+            with open(path, "w", newline="") as fh:
+                fh.write(nl.join(lines) + nl)
+        return removed
+
+    def _band_shares(self, subbasin: str, n: int) -> np.ndarray:
+        """Each elevation band's share of a subbasin (its ``Percent of Subbasin``); one share of 1 without bands."""
+        if n == 1:
+            return np.ones(1)
+        lines = _lines(self.project.basin_file(self.run))
+        b = find_block(lines, "Subbasin", subbasin)
+        pct = np.array([float(ln.split(":", 1)[1]) for ln in lines[b.start: b.end]
+                        if ln.strip().startswith("Percent of Subbasin:")])
+        if pct.size != n:
+            raise ValueError(f"subbasin {subbasin!r}: {pct.size} elevation bands in the basin, {n} in the state")
+        return pct / pct.sum()
 
     def _index_file(self) -> Path:
         return self.project.folder / "basinStates" / f"{self.project.name}.stateIndex"

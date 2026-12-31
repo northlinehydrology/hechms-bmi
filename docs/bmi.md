@@ -218,6 +218,7 @@ The folder holds:
 |---|---|
 | `<name>.state` | the state HEC-HMS saved at the last update's end, as HEC-HMS wrote it (its stores, transforms' queues, routing, reservoirs, snowpack) |
 | `manifest.json` | the model's identity (SHA-256 of the `.hms`, basin, met and gage files as copied, before the wrapper edits any; the run, start, control interval and time step; the variables and their grids), the time, the number of updates, the state's name and its entry in HEC-HMS's index of saved states, subbasin states set since the last update and not yet written, and the windows so far |
+| `model.basin` | the basin file as copied, to compare with another model's (below) |
 | `values.npz` | every variable as it stands, float64: the outputs at the last update's end, the running totals and the last update's totals, and the inputs held (each gage's value, or NaN for its own series); and the last update's series |
 
 What `load_state` does: it puts the state file in the working copy's `basinStates/` and lists it in HEC-HMS's index
@@ -229,6 +230,37 @@ It refuses a state from another model: a different `.hms`, basin, met or gage fi
 or different variables. The input data the gages read (DSS files) are not hashed: they are the caller's, and they
 can be large. A control that ends later than the saved run's is fine (a run continued further); one that ends
 before the saved time is refused.
+
+### Starting from a state with other parameters
+
+A calibration's members differ in their parameters, so none of them is the model a shared warm state came from.
+`load_state(folder, parameters="own")` starts from the state all the same, with this model's parameters:
+
+```python
+m.initialize("member_17.toml")
+m.load_state("saved/2016-12-31", parameters="own")
+m.state_changes["parameters"]            # each number that differs: element, property, saved, here
+m.state_changes["removed"]               # each store cut to a smaller capacity, in mm
+```
+
+- **What may differ:** numbers in the basin file, such as storage capacities, rates, coefficients and the impervious
+  share. The elements, their order, connections, methods, gages, areas and counts must be the same, and so must the
+  `.hms`, met and gage files. Anything else is refused, by name.
+- **What carries over:** every store, as the depth saved. Runoff already queued by a Clark transform leaves on the
+  schedule it was saved with, whether the new time of concentration is shorter or longer; new runoff takes the new one.
+- **A store over its new capacity** is cut to it, in every elevation band. HEC-HMS would send the excess off as runoff
+  in the first hours: with Tifton's soil storage cut from 9 to 5 in on a wet day, 99 mm. The water removed is in
+  `state_changes`, so a caller can close its balance. To start some other way (the same share full, say), set the
+  stores with `set_value` after loading.
+- **What the state can't carry:** it holds outflows, not storage, for linear-reservoir baseflow and for reaches, so a
+  changed routing coefficient there changes the water those stores stand for. A changed impervious share changes the
+  area the soil's depth covers.
+- **It is a warm start, not a continued run.** Stores saved under other parameters need time to settle. A soil cut to its
+  capacity starts full and drains to its tension storage: on the Saline model, with soils at 0.6 of their size, flow
+  at the outlet more than doubled within two days. Leave a settling period out of any score.
+
+A state saved by hechms-bmi 0.6.1 or earlier has no `model.basin`. Copy the basin file it was saved with into the folder
+under that name; `load_state` checks it against the state's SHA-256.
 
 ## Not supported yet
 

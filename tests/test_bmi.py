@@ -19,6 +19,9 @@ from conftest import HOME
 AIR_MEAN = "atmosphere_bottom_air__last-update_time_average_of_temperature"  # the subbasin's, over the update
 PET_LAST = "land_surface_water__last-update_time_integral_of_potential_evapotranspiration_volume_flux"
 
+_STORES = ("land_vegetation_canopy_water__depth", "land_surface_depression_water__depth", "soil_water__depth",
+           "groundwater_layer~first_water__depth", "groundwater_layer~second_water__depth")
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 RUN = "1970 simulation"
@@ -441,7 +444,7 @@ def test_save_and_load_continue_bit_for_bit(sample, tmp_path):
     saved = first.save_state(tmp_path / "saved")
     first.finalize()
     shutil.rmtree(first.run_dir)
-    assert sorted(p.name for p in saved.iterdir()) == ["bmi_w00001.state", "manifest.json", "values.npz"]
+    assert sorted(p.name for p in saved.iterdir()) == ["bmi_w00001.state", "manifest.json", "model.basin", "values.npz"]
 
     second = _model(prj, run_dir="second")
     ptr = second.get_value_ptr("element_water~outgoing__volume_flow_rate")
@@ -508,6 +511,74 @@ def test_load_state_refuses(sample, tmp_path):
     with pytest.raises(ValueError, match="basin file differs"):
         changed.load_state(saved)
     changed.finalize()
+
+
+def _edit_basin(prj: Project, **props) -> None:
+    edit_file(prj.folder / "Tifton.basin", "Subbasin", "74006", {k.replace("_", " "): v for k, v in props.items()})
+
+
+def test_warm_start_with_other_parameters(sample, tmp_path):
+    """parameters="own": a wet state carries on in a model with other parameters. The stores are kept, one over its
+    new capacity is cut to it and reported, and water closes. Left over capacity, it would leave as runoff at once."""
+    prj = _tifton(sample, days=4)
+    a = _model(prj, run_dir="a")
+    a.set_value(INPUT_RAIN, np.array([0.06 / 86400]))
+    a.update()
+    a.set_value(INPUT_RAIN, np.array([0.0]))
+    saved = a.save_state(tmp_path / "saved")
+    a.update()
+    want = _everything(a)
+    a.finalize()
+
+    same = _model(prj, run_dir="same")
+    same.load_state(saved, parameters="own")
+    assert same.state_changes == {"parameters": [], "removed": []}
+    same.update()
+    assert _same(_everything(same), want)
+    same.finalize()
+
+    # smaller soil (5 in; it holds about 8.9), faster runoff, slower percolation to layer 2
+    _edit_basin(prj, Soil_Storage_Capacity="5.0", Soil_Tension_Capacity="4.5", Time_of_Concentration="5",
+                Groundwater_1_Maximum_Percolation="0.01")
+    b = _model(prj, run_dir="b")
+    with pytest.raises(ValueError, match="basin file differs"):
+        b.load_state(saved)
+    b.load_state(saved, parameters="own")
+    assert {(c["property"], c["saved"], c["here"]) for c in b.state_changes["parameters"]} == {
+        ("Soil Storage Capacity", 9.0, 5.0), ("Soil Tension Capacity", 8.5, 4.5), ("Time of Concentration", 20.0, 5.0),
+        ("Groundwater 1 Maximum Percolation", 0.02, 0.01)}
+    (cut,) = b.state_changes["removed"]
+    soil = "soil_water__depth"
+    assert cut["variable"] == soil and cut["here_mm"] == pytest.approx(127.0) and cut["removed_mm"] > 50
+    assert b.get_value_ptr(soil)[0] == pytest.approx(0.127)
+    before = sum(b.get_value_ptr(n)[0] for n in b.get_output_var_names() if n in _STORES)
+    b.update()
+    after = sum(b.get_value_ptr(n)[0] for n in b.get_output_var_names() if n in _STORES)
+    total = lambda n: b.get_value_ptr(n)[0]
+    out = (total("land_vegetation_canopy_water__last-update_time_integral_of_evaporation_volume_flux")
+           + total("groundwater_layer~first_water~outgoing__last-update_time_integral_of_volume_flux")
+           + total("groundwater_layer~second_water~outgoing__last-update_time_integral_of_volume_flux")
+           + total("land_surface_water__last-update_time_integral_of_runoff_volume_flux"))
+    assert abs(total("land_surface_water__last-update_time_integral_of_runoff_volume_flux")) < 1e-6
+    assert before - after == pytest.approx(out, abs=2e-5)
+    b.finalize()
+
+    (saved / "model.basin").rename(tmp_path / "kept.basin")  # as a state saved by 0.6.1
+    c = _model(prj, run_dir="c")
+    with pytest.raises(FileNotFoundError, match="model.basin"):
+        c.load_state(saved, parameters="own")
+    shutil.copy2(prj.folder / "Tifton.basin", saved / "model.basin")
+    with pytest.raises(ValueError, match="isn't the basin file"):
+        c.load_state(saved, parameters="own")
+    shutil.copy2(tmp_path / "kept.basin", saved / "model.basin")
+    c.load_state(saved, parameters="own")
+    c.finalize()
+
+    _edit_basin(prj, Area="20.0")
+    d = _model(prj, run_dir="d")
+    with pytest.raises(ValueError, match="Area"):
+        d.load_state(saved, parameters="own")
+    d.finalize()
 
 
 def test_save_before_the_first_update(sample, tmp_path):
