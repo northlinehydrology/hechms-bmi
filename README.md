@@ -110,6 +110,8 @@ that needs a source, a diversion or a gage the project lacks builds it into the 
   reservoir elevation and storage; diversion flows. All in SI, but temperature in degC.
 - **Series over an update,** beside the BMI: `series(element, param)` gives HEC-HMS's own points inside the last
   update (an outlet's hourly flow over a day, say), unresampled, in SI, and for flow the volume HEC-HMS integrated.
+- **Warm starts with other parameters:** `load_state(folder, parameters="own")` starts a model whose basin parameters
+  differ from the saved run's, as a calibration's members do (`docs/bmi.md`).
 - **Saving and restarting:** `save_state(folder)` saves the run where it stands; `load_state(folder)` in a model
   initialized afresh continues it, bit for bit as the run that never stopped.
 - **Refused:** runs a window would get wrong, where the met model spreads a storm total over the period computed.

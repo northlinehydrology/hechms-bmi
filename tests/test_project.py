@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from hechms_bmi.project import (Project, blocks, find_block, from_hec_minutes, get_prop, hec_minutes, hms_date,
+from hechms_bmi.project import (Project, basin_changes, blocks, find_block, from_hec_minutes, get_prop, hec_minutes, hms_date,
                                 hms_time, parse_hms_datetime, set_props)
 
 RUN = """Run: Day run
@@ -123,3 +123,41 @@ def test_repair_state_drops_null_pump_time(tmp_path):
     assert prj.repair_state("w0") == 1
     assert "null" not in s.read_text() and "Pump State: Off" in s.read_text()
     assert prj.repair_state("w0") == 0
+
+
+BASIN = """Basin: B
+     Last Modified Time: 03:13:00
+     Unit System: Metric
+End:
+
+Subbasin: S
+     Area: 10.0
+     Downstream: J
+     Canopy: Simple
+     Canopy Storage Capacity: 2
+     End Canopy:
+     LossRate: Soil Moisture Account
+     Soil Storage Capacity: 100
+     GW-1 Number Reservoirs: 1
+End:
+
+Junction: J
+End:
+"""
+
+
+def test_basin_changes_sorts_parameters_from_the_rest():
+    def diff(*edits):
+        text = BASIN
+        for a, b in edits:
+            assert a in text
+            text = text.replace(a, b)
+        return basin_changes(BASIN.splitlines(), text.splitlines())
+
+    assert diff() == ([], [])
+    assert diff(("03:13:00", "04:00:00"), ("Capacity: 100", "Capacity: 100.0")) == ([], [])
+    assert diff(("Capacity: 100", "Capacity: 80")) == ([("Subbasin", "S", "Soil Storage Capacity", 100.0, 80.0)], [])
+    for edit in [("Area: 10.0", "Area: 11.0"), ("Downstream: J", "Downstream: K"), ("Reservoirs: 1", "Reservoirs: 2"),
+                 ("Metric", "English"), ("     LossRate: Soil Moisture Account\n", ""), ("Junction: J", "Junction: K")]:
+        params, other = diff(edit)
+        assert not params and other, edit

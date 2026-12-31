@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `load_state(folder, parameters="own")`: a warm start from a saved state in a model with other basin parameters, as a
+  calibration's members have. Until now a state loaded only into the very files it was saved from. Numbers in the
+  basin file may differ; elements, connections, methods, gages and areas may not. A store holding more than its new
+  capacity is cut to it, since HEC-HMS would send the excess off as runoff at once (99 mm in a day, in the test case).
+  `state_changes` lists the parameters that differ and the water removed. The default, `parameters="saved"`, is
+  unchanged.
+- `save_state` also keeps the basin file (`model.basin`). A state saved by an earlier version takes a copy of its basin
+  file, checked by SHA-256.
+
 ## 0.6.1 (2026-12-27)
 
 - Window states no longer pile up. Each update deletes the state it started from once it has saved its own, and drops
