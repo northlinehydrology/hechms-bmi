@@ -3,6 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/hechms-bmi)](https://pypi.org/project/hechms-bmi/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25065253.svg)](https://doi.org/10.5281/zenodo.25065253)
 [![test](https://github.com/northlinehydrology/hechms-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/hechms-bmi/actions/workflows/test.yml)
+[![nightly](https://github.com/northlinehydrology/hechms-bmi/actions/workflows/nightly.yml/badge.svg)](https://github.com/northlinehydrology/hechms-bmi/actions/workflows/nightly.yml)
 
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HEC-HMS, HEC's hydrologic model. It steps HEC's own program one window at a time (a day, for a coupled basin model) through HEC-HMS's own
 saved states, so a driver can run HEC-HMS beside other models.
