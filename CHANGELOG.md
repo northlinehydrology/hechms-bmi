@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-30)
 
 - `load_state(folder, parameters="own")`: a warm start from a saved state in a model with other basin parameters, as a
   calibration's members have. Until now a state loaded only into the very files it was saved from. Numbers in the
